@@ -91,7 +91,7 @@ One project that holds the **service account** for Google Drive integration.
 **What you need:**
 - Access to the Google Cloud project (currently under the previous admin's Google account)
 - Ability to view/regenerate the service account key (JSON file)
-- The service account key is stored as a Vercel environment variable: `GOOGLE_SERVICE_ACCOUNT_KEY`
+- The service account key is stored as a **Supabase Edge Function secret** (not a Vercel variable): `GOOGLE_SERVICE_ACCOUNT_KEY`, set separately on each Supabase project
 
 **Action required for handoff:** Previous admin should add the new admin as a Project Owner in Google Cloud Console → IAM & Admin → IAM.
 
@@ -454,8 +454,8 @@ claude
 1. Google Cloud Console → IAM & Admin → Service Accounts
 2. Find the service account → Keys tab → Add Key → Create new key (JSON)
 3. Download the JSON file
-4. Vercel Dashboard → both projects → Settings → Environment Variables → update `GOOGLE_SERVICE_ACCOUNT_KEY`
-5. Redeploy both Vercel projects
+4. On each Supabase project: `npx supabase secrets set GOOGLE_SERVICE_ACCOUNT_KEY='<json>' --project-ref <ref>` (DCSC `vimlfzadxqjgzguwtbia`, DC SCORES `pgrgprjwfpvddufipelm`)
+5. No Vercel redeploy is needed — Edge Functions pick up the new secret automatically
 
 ---
 

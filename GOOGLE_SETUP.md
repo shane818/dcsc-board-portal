@@ -21,11 +21,11 @@ vice versa.
 Board member clicks "view document"
         │
         ▼
-Portal frontend ──► Supabase Edge Function (drive / calendar / archive-minutes)
+Portal frontend ──► Supabase Edge Function (drive / archive-minutes)
         │                    │
         │                    ├─ reads GOOGLE_SERVICE_ACCOUNT_KEY secret
         │                    ├─ authenticates AS the service account
-        │                    └─ calls Google Drive / Calendar API
+        │                    └─ calls Google Drive API
         ▼
    Document appears (only if the folder was shared with the service account)
 ```
@@ -86,7 +86,6 @@ If you ever stand up a third portal (or re-do one), here's the full sequence.
 ### 2. Enable the APIs
 In that project, search the top bar and **Enable** each:
 - **Google Drive API** (document viewing — required)
-- **Google Calendar API** (calendar invites — optional)
 
 ### 3. Create the service account
 - **IAM & Admin → Service Accounts → + Create Service Account**
@@ -111,11 +110,9 @@ Then **delete the local .json file** — it's no longer needed:
 rm /path/to/key.json
 ```
 
-### 6. (Optional) Calendar + approved-minutes secrets
+### 6. (Optional) Approved-minutes secret
+Calendar invites no longer use a server-side calendar: the meeting page's "Add to Google Calendar" button opens a pre-filled event in the clicking user's own calendar. The old `calendar` Edge Function and `GOOGLE_CALENDAR_ID` secret were removed.
 ```bash
-# Calendar ID — the org's Google Calendar (Settings → Integrate calendar → Calendar ID)
-npx supabase secrets set GOOGLE_CALENDAR_ID="<calendar-id>"
-
 # Approved minutes Drive folder (must be a Shared Drive folder for auto-PDF to work)
 npx supabase secrets set APPROVED_MINUTES_FOLDER_ID="<folder-id>"
 ```

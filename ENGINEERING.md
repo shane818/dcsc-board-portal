@@ -82,7 +82,7 @@ Org-specific branding (name, logo, colors) is driven by `VITE_ORG_*` environment
 - **Single repo, two Vercel projects** — any feature ships to both portals on the same `git push`. No code duplication.
 - **Two Supabase projects** — fully isolated databases. RLS enforced at the Postgres layer, not the application layer. A bug in the app cannot leak data across orgs.
 - **No server** — the app is fully static (Vite-built SPA). Business logic lives in Supabase RLS policies and Edge Functions. Vercel is purely a CDN.
-- **Google Drive as document storage** — files are never uploaded to Supabase. The Edge Function acts as a secure proxy to the Drive API using a service account, meaning users only need a Supabase session (not individual Drive access) to browse files.
+- **Google Drive as document storage** — files are never uploaded to Supabase. The Edge Function acts as a secure proxy to the Drive API using a service account, so users only need a Supabase session to *browse* the file list. Note: the Edge Function only *lists* files and returns their Drive link; the preview itself loads from Google in the viewer's browser, so **each viewer's own Google account must have access to the file** (or it must be shared by link).
 
 ---
 
@@ -258,7 +258,7 @@ These are set in the Supabase dashboard under **Project → Edge Functions → S
 
 ### Pre-Invite Pattern
 
-Users cannot self-register. An officer must create a `board_invites` row first. On the user's first Google sign-in, the `handle_new_user()` trigger reads and deletes the invite, creating a profile with the pre-assigned role. Without an invite, new users default to `board_member`.
+Users cannot self-register. An officer invites them (Admin → Board Roster → `invite-member`), which writes a `board_invites` row and pre-creates the auth user; the `handle_new_user()` trigger reads and deletes the invite, creating a pending profile with the pre-assigned role. Since `20260502000000_invite_only_signin.sql`, a new sign-in whose email matches neither a profile nor an invite is **refused** (the trigger raises, no auth user is created) and `/auth/callback` shows a "not on the board roster" message.
 
 **To add a new admin before they've logged in:**
 ```sql
@@ -680,7 +680,7 @@ npx supabase link --project-ref vimlfzadxqjgzguwtbia
 **Runtime:** Deno (Supabase managed)
 **Required secret:** `GOOGLE_SERVICE_ACCOUNT_KEY` (full service account JSON)
 
-The Drive Edge Function acts as a secure server-side proxy. It signs requests to the Google Drive API using a service account, so end users only need a Supabase session — no individual Drive permissions required. Tokens are cached in-memory and refreshed 60 seconds before expiry.
+The Drive Edge Function acts as a secure server-side proxy. It signs requests to the Google Drive API using a service account, so end users only need a Supabase session to list files. Note: the Edge Function only *lists* files and returns their Drive link; the preview itself loads from Google in the viewer's browser, so **each viewer's own Google account must have access to the file** (or it must be shared by link). Tokens are cached in-memory and refreshed 60 seconds before expiry.
 
 **Endpoints:**
 
