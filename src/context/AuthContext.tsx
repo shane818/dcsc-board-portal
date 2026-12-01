@@ -34,7 +34,8 @@ async function fetchProfile(userId: string): Promise<Profile | null> {
   }
 
   // First real login: a pre-created (pending) profile becomes accepted.
-  if (profile && profile.invite_pending) {
+  // A deactivated profile stays pending — they never actually gained access.
+  if (profile && profile.invite_pending && profile.is_active) {
     const acceptedAt = new Date().toISOString()
     await supabase
       .from('profiles')

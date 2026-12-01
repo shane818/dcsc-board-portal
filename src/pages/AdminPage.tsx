@@ -1019,6 +1019,7 @@ function CommitteeMembersSection({ committeeId }: { committeeId: string }) {
             <div key={m.id} className="flex items-center justify-between py-1.5">
               <div>
                 <span className="text-sm text-gray-900">{m.profile.full_name}</span>
+                {!m.profile.is_active && <span className="ml-1.5 text-xs text-gray-400">(inactive)</span>}
                 <span className="ml-2 text-xs text-gray-400">{m.profile.email}</span>
               </div>
               <div className="flex items-center gap-2">

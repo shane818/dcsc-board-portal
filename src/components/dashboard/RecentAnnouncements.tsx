@@ -28,7 +28,7 @@ export default function RecentAnnouncements() {
                     {announcement.title}
                   </p>
                   <p className="mt-0.5 text-xs text-gray-500">
-                    {announcement.author.full_name} &middot;{' '}
+                    {announcement.author?.full_name ?? 'Former member'} &middot;{' '}
                     {new Date(announcement.published_at).toLocaleDateString('en-US', {
                       month: 'short',
                       day: 'numeric',

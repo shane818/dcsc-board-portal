@@ -96,14 +96,14 @@ export function useReactions(
     const group = reactions[r.message_id].find((g) => g.emoji === r.emoji)
     if (group) {
       group.count++
-      group.profiles.push(r.profile.full_name)
+      group.profiles.push(r.profile?.full_name ?? 'Former member')
       if (r.profile_id === profileId) group.reacted = true
     } else {
       reactions[r.message_id].push({
         emoji: r.emoji,
         count: 1,
         reacted: r.profile_id === profileId,
-        profiles: [r.profile.full_name],
+        profiles: [r.profile?.full_name ?? 'Former member'],
       })
     }
   }

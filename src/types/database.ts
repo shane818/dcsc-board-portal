@@ -283,7 +283,8 @@ export interface MeetingWithCommittee extends Meeting {
 
 /** Announcement with author info */
 export interface AnnouncementWithAuthor extends Announcement {
-  author: { full_name: string; avatar_url: string | null }
+  /** null when the author has been deactivated (hidden by profiles RLS) */
+  author: { full_name: string; avatar_url: string | null } | null
 }
 
 /** Meeting with committee name and creator */
@@ -295,8 +296,9 @@ export interface MeetingWithDetails extends Meeting {
 
 /** Action item with assignee and creator names */
 export interface ActionItemWithAssignee extends ActionItem {
-  assignee: { full_name: string }
-  creator: { full_name: string }
+  /** null when unassigned, or the person has been deactivated */
+  assignee: { full_name: string } | null
+  creator: { full_name: string } | null
   source?: { title: string; drive_url: string | null } | null
 }
 

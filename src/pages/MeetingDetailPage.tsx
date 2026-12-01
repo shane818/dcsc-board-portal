@@ -249,8 +249,9 @@ export default function MeetingDetailPage() {
     if (!window.confirm('Delete this meeting? This cannot be undone — all agenda items, action items, and minutes will be permanently removed.')) return
     setSectionError(null)
     try {
-      const { error } = await supabase.from('meetings').delete().eq('id', id)
+      const { data: deleted, error } = await supabase.from('meetings').delete().eq('id', id).select('id')
       if (error) throw error
+      if (!deleted?.length) throw new Error('You do not have permission to delete this meeting.')
       navigate('/meetings')
     } catch (err) {
       setSectionError((err as Error).message)
@@ -729,12 +730,17 @@ export default function MeetingDetailPage() {
     setSectionError(null)
 
     try {
-      // 1. Persist current draft content first
-      const { error: saveErr } = await supabase
-        .from('meeting_minutes')
-        .update({ content: minutesContent, drive_file_url: minutesDriveUrl || null })
-        .eq('id', minutes.id)
-      if (saveErr) throw saveErr
+      // 1. Persist current draft content first (only editors can change a draft;
+      //    other officers approve the content as it stands)
+      if (canEditMinutes) {
+        const { data: saved, error: saveErr } = await supabase
+          .from('meeting_minutes')
+          .update({ content: minutesContent, drive_file_url: minutesDriveUrl || null })
+          .eq('id', minutes.id)
+          .select('id')
+        if (saveErr) throw saveErr
+        if (!saved?.length) throw new Error('You do not have permission to edit these minutes.')
+      }
 
       // 2. If no manual URL, attempt auto-archive
       if (!finalUrl) {
@@ -772,7 +778,7 @@ export default function MeetingDetailPage() {
         day: 'numeric',
         year: 'numeric',
       })
-      await supabase.from('board_resources').insert({
+      const { data: resource, error: resourceErr } = await supabase.from('board_resources').insert({
         title: `${meeting.title} — ${meetingDateLabel}`,
         description: attemptedAutoArchive
           ? 'Approved meeting minutes (PDF, auto-archived)'
@@ -782,10 +788,11 @@ export default function MeetingDetailPage() {
         is_folder: false,
         parent_id: folderId,
         created_by: profile.id,
-      })
+      }).select('id').single()
+      if (resourceErr) throw resourceErr
 
       // 5. Mark minutes as approved and store the final URL
-      const { error: approveErr } = await supabase
+      const { data: approved, error: approveErr } = await supabase
         .from('meeting_minutes')
         .update({
           status: 'approved',
@@ -794,7 +801,12 @@ export default function MeetingDetailPage() {
           drive_file_url: finalUrl,
         })
         .eq('id', minutes.id)
-      if (approveErr) throw approveErr
+        .select('id')
+      if (approveErr || !approved?.length) {
+        // Don't leave a Board Resources entry behind for minutes that weren't approved
+        await supabase.from('board_resources').delete().eq('id', resource.id)
+        throw approveErr ?? new Error('You do not have permission to approve these minutes.')
+      }
 
       setMinutesInitialized(false)
       refetchMinutes()
@@ -812,7 +824,7 @@ export default function MeetingDetailPage() {
     setMinutesSaving(true)
     setSectionError(null)
     try {
-      const { error } = await supabase
+      const { data: reverted, error } = await supabase
         .from('meeting_minutes')
         .update({
           status: 'draft',
@@ -820,7 +832,9 @@ export default function MeetingDetailPage() {
           approved_at: null,
         })
         .eq('id', minutes.id)
+        .select('id')
       if (error) throw error
+      if (!reverted?.length) throw new Error('You do not have permission to revert these minutes.')
       setMinutesInitialized(false)
       refetchMinutes()
     } catch (err) {
@@ -1379,7 +1393,7 @@ export default function MeetingDetailPage() {
                     {item.title}
                   </span>
                   <span className="ml-2 text-sm text-gray-500">
-                    &mdash; {item.assignee.full_name}
+                    &mdash; {item.assignee?.full_name ?? (item.assignee_id ? 'Former member' : 'Unassigned')}
                   </span>
                   {item.source && item.source.drive_url && (
                     <a

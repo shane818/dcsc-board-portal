@@ -180,7 +180,10 @@ function CommitteeMembersList({ committeeId }: { committeeId: string }) {
       {sorted.map((m) => (
         <div key={m.id} className="flex items-center justify-between gap-2 py-1.5">
           <div className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium text-gray-900">{m.profile.full_name}</span>
+            <span className="block truncate text-sm font-medium text-gray-900">
+              {m.profile.full_name}
+              {!m.profile.is_active && <span className="ml-1.5 text-xs font-normal text-gray-400">(inactive)</span>}
+            </span>
             <span className="block truncate text-xs text-gray-400">{m.profile.email}</span>
           </div>
           <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${COMMITTEE_ROLE_COLORS[m.role]}`}>

@@ -97,7 +97,7 @@ export default function AnnouncementsPage() {
                     </p>
 
                     <div className="mt-3 flex items-center gap-3 text-xs text-gray-500">
-                      <span>{a.author.full_name}</span>
+                      <span>{a.author?.full_name ?? 'Former member'}</span>
                       <span>&middot;</span>
                       <span>
                         {new Date(a.published_at).toLocaleDateString()}

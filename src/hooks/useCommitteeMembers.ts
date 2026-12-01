@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase'
 import type { CommitteeMembership } from '../types/database'
 
 export interface MembershipWithProfile extends CommitteeMembership {
-  profile: { full_name: string; email: string; role: string }
+  profile: { full_name: string; email: string; role: string; is_active: boolean }
 }
 
 export function useCommitteeMembers(committeeId: string | null) {
@@ -22,12 +22,13 @@ export function useCommitteeMembers(committeeId: string | null) {
     setIsLoading(true)
     supabase
       .from('committee_memberships')
-      .select('*, profile:profiles(full_name, email, role)')
+      .select('*, profile:profiles(full_name, email, role, is_active)')
       .eq('committee_id', committeeId)
       .order('role')
       .then(({ data, error }) => {
         if (error) setError(error.message)
-        else setData((data as MembershipWithProfile[]) ?? [])
+        // Drop memberships whose profile is hidden (deactivated members, for non-admins)
+        else setData(((data ?? []) as MembershipWithProfile[]).filter((m) => m.profile))
         setIsLoading(false)
       })
   }, [committeeId, refetchCount])

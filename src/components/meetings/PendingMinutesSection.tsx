@@ -59,12 +59,15 @@ export default function PendingMinutesSection({ reviewingMeetingId, canEdit }: P
   async function handleSave(minutesId: string) {
     setSavingId(minutesId)
     setError(null)
-    const { error: err } = await supabase
+    const { data: saved, error: err } = await supabase
       .from('meeting_minutes')
       .update({ content: editContent })
       .eq('id', minutesId)
+      .select('id')
     if (err) {
       setError(err.message)
+    } else if (!saved?.length) {
+      setError('You do not have permission to edit these minutes.')
     } else {
       setEditingId(null)
       refetch()
@@ -121,7 +124,7 @@ export default function PendingMinutesSection({ reviewingMeetingId, canEdit }: P
       const dateLabel = formatDate(entry.meeting_date)
 
       // 3. Create Board Resources entry
-      await supabase.from('board_resources').insert({
+      const { data: resource, error: resourceErr } = await supabase.from('board_resources').insert({
         title: `${entry.meeting_title} — ${dateLabel}`,
         description: attemptedAutoArchive
           ? 'Approved meeting minutes (PDF, auto-archived)'
@@ -131,10 +134,11 @@ export default function PendingMinutesSection({ reviewingMeetingId, canEdit }: P
         is_folder: false,
         parent_id: folderId,
         created_by: profile.id,
-      })
+      }).select('id').single()
+      if (resourceErr) throw resourceErr
 
       // 4. Mark minutes as approved
-      const { error: approveErr } = await supabase
+      const { data: approved, error: approveErr } = await supabase
         .from('meeting_minutes')
         .update({
           status: 'approved',
@@ -143,7 +147,12 @@ export default function PendingMinutesSection({ reviewingMeetingId, canEdit }: P
           drive_file_url: finalUrl,
         })
         .eq('id', entry.minutes_id)
-      if (approveErr) throw approveErr
+        .select('id')
+      if (approveErr || !approved?.length) {
+        // Don't leave a Board Resources entry behind for minutes that weren't approved
+        await supabase.from('board_resources').delete().eq('id', resource.id)
+        throw approveErr ?? new Error('You do not have permission to approve these minutes.')
+      }
 
       refetch()
     } catch (err) {
