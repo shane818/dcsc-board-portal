@@ -8,13 +8,15 @@ interface MaterialEntry {
   drive_file_id: string         // Used to store the Drive URL (we'll put the full URL here)
   filename: string              // Display label
   description: string | null
-  uploaded_by: string
+  uploaded_by: string | null
   uploader_name: string | null
   created_at: string
 }
 
 interface Props {
   meetingId: string
+  /** The meeting's committee, so materials inherit its visibility (null = full board). */
+  committeeId: string | null
 }
 
 function formatRelative(iso: string): string {
@@ -22,7 +24,7 @@ function formatRelative(iso: string): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
-export default function MeetingMaterialsSection({ meetingId }: Props) {
+export default function MeetingMaterialsSection({ meetingId, committeeId }: Props) {
   const { profile, isOfficer } = useAuth()
   const [materials, setMaterials] = useState<MaterialEntry[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -86,7 +88,7 @@ export default function MeetingMaterialsSection({ meetingId }: Props) {
     setError(null)
     const { error: err } = await supabase.from('document_references').insert({
       meeting_id: meetingId,
-      committee_id: null,
+      committee_id: committeeId,
       drive_file_id: url.trim(), // Store the full URL here (table was designed for IDs but URL works fine)
       filename: label.trim(),
       mime_type: null,
@@ -103,16 +105,18 @@ export default function MeetingMaterialsSection({ meetingId }: Props) {
 
   async function handleDelete(id: string, name: string) {
     if (!window.confirm(`Remove "${name}" from this meeting's materials?`)) return
-    const { error: err } = await supabase
+    const { data, error: err } = await supabase
       .from('document_references')
       .delete()
       .eq('id', id)
+      .select('id')
     if (err) setError(err.message)
+    else if (!data || data.length === 0) setError('You do not have permission to remove this item.')
     else refetch()
   }
 
   function canDelete(m: MaterialEntry): boolean {
-    return isOfficer || m.uploaded_by === profile?.id
+    return isOfficer || (!!m.uploaded_by && m.uploaded_by === profile?.id)
   }
 
   return (

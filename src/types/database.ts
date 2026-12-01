@@ -97,7 +97,7 @@ export interface Meeting {
   meeting_format: MeetingFormat | null
   adjourned_at: string | null
   minute_taker_id: string | null
-  created_by: string
+  created_by: string | null
   created_at: string
 }
 
@@ -201,7 +201,7 @@ export interface ActionItem {
   due_date: string | null
   status: ActionItemStatus
   priority: ActionItemPriority
-  created_by: string
+  created_by: string | null
   source_resource_id: string | null
   created_at: string
   updated_at: string
@@ -229,7 +229,7 @@ export interface DocumentReference {
   mime_type: string | null
   committee_id: string | null
   meeting_id: string | null
-  uploaded_by: string
+  uploaded_by: string | null
   description: string | null
   created_at: string
 }
@@ -290,7 +290,7 @@ export interface AnnouncementWithAuthor extends Announcement {
 /** Meeting with committee name and creator */
 export interface MeetingWithDetails extends Meeting {
   committee: { name: string } | null
-  creator: { full_name: string }
+  creator: { full_name: string } | null
   minute_taker: { full_name: string } | null
 }
 
@@ -391,7 +391,7 @@ export interface Conversation {
   name: string | null
   committee_id: string | null
   auto_created: boolean
-  created_by: string
+  created_by: string | null
   created_at: string
   updated_at: string
 }
@@ -407,7 +407,7 @@ export interface ConversationMember {
 export interface Message {
   id: string
   conversation_id: string
-  sender_id: string
+  sender_id: string | null
   body: string
   created_at: string
 }
@@ -436,7 +436,7 @@ export interface ReactionGroup {
 }
 
 export interface MessageWithSender extends Message {
-  sender: Pick<Profile, 'id' | 'full_name' | 'avatar_url'>
+  sender: Pick<Profile, 'id' | 'full_name' | 'avatar_url'> | null
 }
 
 // ---- Helpers ----

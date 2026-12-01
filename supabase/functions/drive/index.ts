@@ -177,6 +177,17 @@ function createAuthenticatedClient(authHeader: string) {
   });
 }
 
+// Admin access mirrors public.is_officer(): an active member who holds a board
+// officer role OR has the is_admin flag. Staff get access only via is_admin.
+const BOARD_OFFICER_ROLES = new Set(["chair", "vice_chair", "secretary", "treasurer"]);
+
+function hasOfficerAccess(
+  p: { role?: string | null; is_admin?: boolean | null; is_active?: boolean | null } | null | undefined,
+): boolean {
+  if (!p || p.is_active === false) return false;
+  return BOARD_OFFICER_ROLES.has(p.role as string) || p.is_admin === true;
+}
+
 async function getUserId(supabase: ReturnType<typeof createClient>): Promise<string | null> {
   const { data: { user } } = await supabase.auth.getUser();
   return user?.id ?? null;
@@ -190,7 +201,7 @@ async function checkCommitteeAccess(
   // Load the user's role and whether the committee is restricted
   const { data: profile } = await supabase
     .from("profiles")
-    .select("role")
+    .select("role, is_admin, is_active")
     .eq("id", userId)
     .single();
 
@@ -204,10 +215,8 @@ async function checkCommitteeAccess(
 
   // For restricted committees (e.g. Compensation), the officer/staff bypass does
   // NOT apply — access requires explicit committee membership, full stop.
-  const officerRoles = isRestricted
-    ? [] // no role grants automatic access to a restricted committee
-    : ["chair", "vice_chair", "secretary", "treasurer", "staff"];
-  const isOfficer = profile && officerRoles.includes(profile.role);
+  // Otherwise officers and admins (matching public.is_officer()) can read any committee.
+  const isOfficer = !isRestricted && hasOfficerAccess(profile);
 
   if (!isOfficer) {
     // Check committee membership

@@ -584,7 +584,7 @@ export default function MessagesPage() {
                         {/* Sender name — only for groups and not for own messages */}
                         {!isMe && activeConv.members.length > 2 && (
                           <p className="text-[10px] text-gray-400 mb-0.5 px-1">
-                            {msg.sender?.full_name}
+                            {msg.sender?.full_name ?? 'Former member'}
                           </p>
                         )}
 

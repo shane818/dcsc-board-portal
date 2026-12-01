@@ -96,7 +96,8 @@ export default function MeetingForm() {
       .filter((r) => !selectedSet.has(r.minutes_id))
       .map((r) => r.id)
     if (toDelete.length > 0) {
-      await supabase.from('meeting_minutes_for_review').delete().in('id', toDelete)
+      const { error: delErr } = await supabase.from('meeting_minutes_for_review').delete().in('id', toDelete)
+      if (delErr) throw new Error(`Could not update minutes for review: ${delErr.message}`)
     }
 
     // Insert new links
@@ -108,7 +109,8 @@ export default function MeetingForm() {
         added_by: profile?.id ?? null,
       }))
     if (toInsert.length > 0) {
-      await supabase.from('meeting_minutes_for_review').insert(toInsert)
+      const { error: insErr } = await supabase.from('meeting_minutes_for_review').insert(toInsert)
+      if (insErr) throw new Error(`Could not link minutes for review: ${insErr.message}`)
     }
   }
 
@@ -151,7 +153,13 @@ export default function MeetingForm() {
         meetingId = data.id
       }
 
-      await syncDraftMinutesLinks(meetingId)
+      try {
+        await syncDraftMinutesLinks(meetingId)
+      } catch (linkErr) {
+        // The meeting itself saved — don't leave the user on the form (a re-submit
+        // would create a duplicate). Tell them, then continue to the meeting.
+        window.alert(`The meeting was saved, but: ${(linkErr as Error).message}`)
+      }
       navigate(`/meetings/${meetingId}`)
     } catch (err) {
       setError((err as Error).message)

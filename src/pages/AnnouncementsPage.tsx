@@ -24,13 +24,17 @@ export default function AnnouncementsPage() {
   const { data: memberships } = useCommittees(profile?.id)
 
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
 
   const isCommitteeChair = memberships.some((m) => m.role === 'chair')
   const canCreate = isOfficer || isCommitteeChair
 
   async function handleDelete(id: string) {
     if (!window.confirm('Are you sure you want to delete this announcement?')) return
-    await supabase.from('announcements').delete().eq('id', id)
+    setDeleteError(null)
+    const { data, error: err } = await supabase.from('announcements').delete().eq('id', id).select('id')
+    if (err) setDeleteError(`Failed to delete announcement: ${err.message}`)
+    else if (!data || data.length === 0) setDeleteError('You do not have permission to delete this announcement.')
     refetch()
   }
 
@@ -56,6 +60,13 @@ export default function AnnouncementsPage() {
           </Link>
         )}
       </div>
+
+      {deleteError && (
+        <div className="flex items-center justify-between rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          <span>{deleteError}</span>
+          <button onClick={() => setDeleteError(null)} className="ml-3 font-medium hover:text-red-900">✕</button>
+        </div>
+      )}
 
       {isLoading ? (
         <p className="text-sm text-gray-500">Loading announcements...</p>

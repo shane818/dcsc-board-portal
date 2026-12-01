@@ -27,7 +27,16 @@ function errorResponse(message: string, status = 400): Response {
   return jsonResponse({ error: message }, status);
 }
 
-const OFFICER_ROLES = new Set(["chair", "vice_chair", "secretary", "treasurer", "staff"]);
+// Admin access mirrors public.is_officer(): an active member who holds a board
+// officer role OR has the is_admin flag. Staff get access only via is_admin.
+const BOARD_OFFICER_ROLES = new Set(["chair", "vice_chair", "secretary", "treasurer"]);
+
+function hasOfficerAccess(
+  p: { role?: string | null; is_admin?: boolean | null; is_active?: boolean | null } | null | undefined,
+): boolean {
+  if (!p || p.is_active === false) return false;
+  return BOARD_OFFICER_ROLES.has(p.role as string) || p.is_admin === true;
+}
 
 interface DeletePayload {
   profileId: string;
@@ -80,11 +89,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
   // Verify caller is an officer
   const { data: callerProfile } = await admin
     .from("profiles")
-    .select("role")
+    .select("role, is_admin, is_active")
     .eq("id", user.id)
     .single();
-  if (!callerProfile || !OFFICER_ROLES.has(callerProfile.role as string)) {
-    return errorResponse("Only officers can delete members", 403);
+  if (!hasOfficerAccess(callerProfile)) {
+    return errorResponse("Only officers and admins can delete members", 403);
   }
 
   // Confirm target exists

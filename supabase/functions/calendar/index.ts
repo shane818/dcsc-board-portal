@@ -111,7 +111,16 @@ function createAuthenticatedClient(authHeader: string) {
 
 // ---- Officer check (mirrors drive function) ----
 
-const OFFICER_ROLES = new Set(["chair", "vice_chair", "secretary", "treasurer", "staff"]);
+// Admin access mirrors public.is_officer(): an active member who holds a board
+// officer role OR has the is_admin flag. Staff get access only via is_admin.
+const BOARD_OFFICER_ROLES = new Set(["chair", "vice_chair", "secretary", "treasurer"]);
+
+function hasOfficerAccess(
+  p: { role?: string | null; is_admin?: boolean | null; is_active?: boolean | null } | null | undefined,
+): boolean {
+  if (!p || p.is_active === false) return false;
+  return BOARD_OFFICER_ROLES.has(p.role as string) || p.is_admin === true;
+}
 
 async function checkIsOfficer(
   supabase: ReturnType<typeof createClient>,
@@ -119,10 +128,10 @@ async function checkIsOfficer(
 ): Promise<boolean> {
   const { data } = await supabase
     .from("profiles")
-    .select("role")
+    .select("role, is_admin, is_active")
     .eq("id", userId)
     .single();
-  return data ? OFFICER_ROLES.has(data.role) : false;
+  return hasOfficerAccess(data);
 }
 
 // ---- Calendar API ----

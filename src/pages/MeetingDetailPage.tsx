@@ -232,13 +232,21 @@ export default function MeetingDetailPage() {
       (m) => m.committee_id === meeting.committee_id && m.role === 'chair'
     )
 
-  const canManageMinutes = isOfficer || isChairOfMeetingCommittee
+  const isMinuteTaker = !!profile && !!meeting && meeting.minute_taker_id === profile.id
+  // Who may START the minutes: officers, the meeting committee's chair, or the
+  // designated minute-taker (mirrors the meeting_minutes INSERT policy).
+  const canManageMinutes = isOfficer || isChairOfMeetingCommittee || isMinuteTaker
+
+  function canToggleActionItem(item: { assignee_id: string | null; created_by: string | null }): boolean {
+    if (isOfficer) return true
+    return !!profile && (item.assignee_id === profile.id || item.created_by === profile.id)
+  }
 
   // Who may EDIT the draft minutes: board Chair or admin (override), or the
   // designated minute-taker for this meeting. Mirrors can_edit_minutes() in SQL.
   const isChairOrAdmin = !!profile && (profile.role === 'chair' || profile.is_admin === true)
   const canEditMinutes =
-    isChairOrAdmin || (!!profile && !!meeting && meeting.minute_taker_id === profile.id)
+    isChairOrAdmin || isMinuteTaker
   // Officers can (re)assign the minute-taker
   const canAssignMinuteTaker = isOfficer
 
@@ -328,7 +336,8 @@ export default function MeetingDetailPage() {
 
   /** Replace all presenter rows for an agenda item (delete-then-insert). */
   async function savePresenters(agendaItemId: string) {
-    await supabase.from('agenda_item_presenters').delete().eq('agenda_item_id', agendaItemId)
+    const { error: delErr } = await supabase.from('agenda_item_presenters').delete().eq('agenda_item_id', agendaItemId)
+    if (delErr) throw new Error(`Could not update presenters: ${delErr.message}`)
     const rows = agendaPresenters
       .map((p, i) => {
         const profileId = p.profile_id?.trim()
@@ -339,7 +348,8 @@ export default function MeetingDetailPage() {
       })
       .filter(Boolean) as { agenda_item_id: string; profile_id?: string; guest_name?: string; order_position: number }[]
     if (rows.length > 0) {
-      await supabase.from('agenda_item_presenters').insert(rows)
+      const { error: insErr } = await supabase.from('agenda_item_presenters').insert(rows)
+      if (insErr) throw new Error(`Could not save presenters: ${insErr.message}`)
     }
   }
 
@@ -402,11 +412,13 @@ export default function MeetingDetailPage() {
   async function updateAgendaStatus(itemId: string, status: AgendaItemStatus) {
     setSectionError(null)
     try {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('agenda_items')
         .update({ status })
         .eq('id', itemId)
+        .select('id')
       if (error) throw error
+      if (!data || data.length === 0) throw new Error('You do not have permission to change this agenda item.')
       refetchAgenda()
     } catch (err) {
       setSectionError((err as Error).message)
@@ -527,8 +539,9 @@ export default function MeetingDetailPage() {
         currentStatus === 'completed'
           ? { status: 'pending' as const, completed_at: null }
           : { status: 'completed' as const, completed_at: new Date().toISOString() }
-      const { error } = await supabase.from('action_items').update(updates).eq('id', itemId)
+      const { data, error } = await supabase.from('action_items').update(updates).eq('id', itemId).select('id')
       if (error) throw error
+      if (!data || data.length === 0) throw new Error('You do not have permission to update this action item.')
       refetchActions()
     } catch (err) {
       setSectionError((err as Error).message)
@@ -547,12 +560,9 @@ export default function MeetingDetailPage() {
         drafted_by: profile.id,
       })
       if (error) throw error
-      // Auto-designate the drafter as minute-taker if none is set yet, so they
-      // retain edit access under the new minute-taker lock.
-      if (meeting && !meeting.minute_taker_id) {
-        await supabase.from('meetings').update({ minute_taker_id: profile.id }).eq('id', id)
-        refetchMeeting()
-      }
+      // The database designates the drafter as minute-taker if none is set yet
+      // (trigger trg_meeting_minutes_assign_taker), so they keep edit access.
+      if (meeting && !meeting.minute_taker_id) refetchMeeting()
       setMinutesInitialized(false)
       refetchMinutes()
     } catch (err) {
@@ -991,7 +1001,7 @@ export default function MeetingDetailPage() {
       />
 
       {/* Meeting Materials — pre-reads, reports, presentations (visible pre-meeting) */}
-      <MeetingMaterialsSection meetingId={id!} />
+      <MeetingMaterialsSection meetingId={id!} committeeId={meeting?.committee_id ?? null} />
 
       {/* Pending Minutes for Approval — only renders if drafts are linked */}
       <PendingMinutesSection
@@ -1228,18 +1238,20 @@ export default function MeetingDetailPage() {
                         Edit
                       </button>
                     )}
-                    <select
-                      className="rounded-lg border border-gray-300 px-2 py-1 text-xs shadow-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
-                      value={item.status}
-                      onChange={(e) =>
-                        updateAgendaStatus(item.id, e.target.value as AgendaItemStatus)
-                      }
-                    >
-                      <option value="pending">Pending</option>
-                      <option value="discussed">Discussed</option>
-                      <option value="tabled">Tabled</option>
-                      <option value="approved">Approved</option>
-                    </select>
+                    {canEdit && (
+                      <select
+                        className="rounded-lg border border-gray-300 px-2 py-1 text-xs shadow-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
+                        value={item.status}
+                        onChange={(e) =>
+                          updateAgendaStatus(item.id, e.target.value as AgendaItemStatus)
+                        }
+                      >
+                        <option value="pending">Pending</option>
+                        <option value="discussed">Discussed</option>
+                        <option value="tabled">Tabled</option>
+                        <option value="approved">Approved</option>
+                      </select>
+                    )}
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${agendaStatusColors[item.status]}`}
                     >
@@ -1379,8 +1391,10 @@ export default function MeetingDetailPage() {
                 <input
                   type="checkbox"
                   checked={item.status === 'completed'}
+                  disabled={!canToggleActionItem(item)}
+                  title={canToggleActionItem(item) ? undefined : 'Only the assignee, the creator, or an officer can update this item'}
                   onChange={() => toggleActionComplete(item.id, item.status)}
-                  className="h-4 w-4 rounded border-gray-300 text-navy focus:ring-navy"
+                  className="h-4 w-4 rounded border-gray-300 text-navy focus:ring-navy disabled:cursor-not-allowed disabled:opacity-50"
                 />
                 <div className="min-w-0 flex-1">
                   <span
