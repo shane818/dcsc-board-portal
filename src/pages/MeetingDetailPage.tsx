@@ -21,6 +21,8 @@ import { archiveMinutes } from '../lib/archiveMinutes'
 import { buildMeetingSummary } from '../lib/meetingSummary'
 import { findApprovedMinutesFolderId } from '../lib/approvedMinutesFolder'
 import { downloadBlob, downloadDoc, openPrintWindow, safeFilename } from '../lib/download'
+import { buildIcs } from '../lib/ics'
+import { org } from '../config/org'
 import NotesEditor, { sanitizeHtml } from '../components/meetings/NotesEditor'
 import { useMeetingNotes } from '../hooks/useMeetingNotes'
 import { useNavigate } from 'react-router-dom'
@@ -130,6 +132,43 @@ export default function MeetingDetailPage() {
       : allProfiles.filter((p) => p.is_active).map((p) => p.email)
     return [...new Set(emails)]
   })()
+
+  const [inviteesCopied, setInviteesCopied] = useState(false)
+
+  /** Download a standard .ics so anyone can add the meeting to Outlook, Apple
+   *  Calendar, Google Calendar, etc. Same 1-hour default as the Google link. */
+  function handleDownloadIcs() {
+    if (!meeting) return
+    const start = new Date(meeting.meeting_date)
+    const meetingUrl = `${window.location.origin}/meetings/${meeting.id}`
+    const details = [meeting.description, `Agenda and materials: ${meetingUrl}`].filter(Boolean).join('\n\n')
+    const ics = buildIcs(
+      {
+        uid: `${meeting.id}@${window.location.hostname}`,
+        title: meeting.title,
+        start,
+        end: new Date(start.getTime() + 60 * 60 * 1000),
+        location: meeting.location,
+        description: details,
+        url: meetingUrl,
+        cancelled: meeting.status === 'cancelled',
+      },
+      org.name
+    )
+    const day = start.toISOString().slice(0, 10)
+    downloadBlob(`${safeFilename(meeting.title) || 'meeting'} ${day}.ics`, ics, 'text/calendar;charset=utf-8')
+  }
+
+  /** For organizers sending the invite from Outlook/Apple: same invitee list as the Google link. */
+  async function handleCopyInvitees() {
+    try {
+      await navigator.clipboard.writeText(calendarInviteEmails.join('; '))
+      setInviteesCopied(true)
+      window.setTimeout(() => setInviteesCopied(false), 2500)
+    } catch {
+      window.prompt('Copy these invitee emails:', calendarInviteEmails.join('; '))
+    }
+  }
 
   // Board profiles for attendance + voting (full profile data needed)
   const BOARD_ROLES = new Set(['chair', 'vice_chair', 'secretary', 'treasurer', 'board_member'])
@@ -980,6 +1019,23 @@ export default function MeetingDetailPage() {
             >
               📅 Add to Google Calendar ↗
             </a>
+          )}
+          {/* .ics works in any calendar app — shown to everyone who can see the meeting */}
+          <button
+            onClick={handleDownloadIcs}
+            title="Download a calendar file for Outlook, Apple Calendar, Google Calendar and others"
+            className="flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+          >
+            📥 Add to my calendar (.ics)
+          </button>
+          {canEdit && calendarInviteEmails.length > 0 && (
+            <button
+              onClick={handleCopyInvitees}
+              title="Copy the invitee list to paste into an Outlook or Apple Calendar invitation"
+              className="flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+            >
+              {inviteesCopied ? `✓ Copied ${calendarInviteEmails.length} emails` : '📋 Copy invitee emails'}
+            </button>
           )}
           {canEdit && (
             <button
