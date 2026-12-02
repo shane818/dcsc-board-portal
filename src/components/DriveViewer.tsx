@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { parseDriveLink, drivePreviewUrl, driveOpenUrl } from '../lib/driveLinks'
-import { fetchDriveContent, getPortalEmail, type DriveSource } from '../lib/drive'
+import { fetchDriveContent, getPortalEmail, type DriveSource, type DriveFileSource } from '../lib/drive'
+import DriveSourceLabel from './DriveSourceLabel'
 
 interface DriveViewerProps {
   /** The Google Drive file URL (any format — sharing link, webViewLink, etc.) */
@@ -18,7 +19,7 @@ interface DriveViewerProps {
 
 type PortalState =
   | { status: 'loading' }
-  | { status: 'ready'; objectUrl: string; kind: string; fileName: string }
+  | { status: 'ready'; objectUrl: string; kind: string; fileName: string; source: DriveFileSource | null }
   | { status: 'unavailable'; reason: string }
 
 /** If Google's own preview hasn't loaded by then, assume it's stuck and say so. */
@@ -60,7 +61,7 @@ export default function DriveViewer({ url, title, source, onClose }: DriveViewer
       .then((c) => {
         if (cancelled) return
         objectUrl = URL.createObjectURL(c.blob)
-        setPortal({ status: 'ready', objectUrl, kind: c.kind, fileName: c.fileName })
+        setPortal({ status: 'ready', objectUrl, kind: c.kind, fileName: c.fileName, source: c.source })
       })
       .catch((e: Error & { reason?: string }) => {
         if (!cancelled) setPortal({ status: 'unavailable', reason: e.reason ?? 'error' })
@@ -99,9 +100,14 @@ export default function DriveViewer({ url, title, source, onClose }: DriveViewer
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-3 min-w-0">
-          <h2 className="text-sm font-semibold text-gray-900 truncate">
-            {title ?? 'Document Viewer'}
-          </h2>
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-gray-900 truncate">
+              {title ?? 'Document Viewer'}
+            </h2>
+            {portal.status === 'ready' && (
+              <DriveSourceLabel source={portal.source} className="block truncate text-xs text-gray-500" />
+            )}
+          </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {portal.status === 'ready' && (

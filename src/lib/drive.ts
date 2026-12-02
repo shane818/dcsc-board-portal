@@ -77,8 +77,15 @@ export function getPortalEmail(): Promise<string | null> {
   return portalEmailPromise
 }
 
+/** Whose Google Drive a document comes from (a person's My Drive, or a shared drive). */
+export interface DriveFileSource {
+  type: 'person' | 'shared_drive'
+  name: string
+  email?: string
+}
+
 export type DriveCheckResult =
-  | { ok: true; name: string; kind: string; previewable: boolean }
+  | { ok: true; name: string; kind: string; previewable: boolean; source: DriveFileSource | null }
   | { ok: false; reason: 'not_shared' | 'invalid' | 'not_drive'; linkKind?: string }
 
 /** Ask the portal whether it can open a pasted Drive link (and get the file's name). */
@@ -96,6 +103,7 @@ export interface DriveContent {
   blob: Blob
   fileName: string
   kind: string
+  source: DriveFileSource | null
 }
 
 /**
@@ -126,5 +134,28 @@ export async function fetchDriveContent(src: DriveSource): Promise<DriveContent>
     blob: await res.blob(),
     fileName: decodeURIComponent(res.headers.get('x-file-name') ?? 'document'),
     kind: res.headers.get('x-file-kind') ?? 'other',
+    source: parseSourceHeader(res.headers.get('x-file-source')),
   }
+}
+
+function parseSourceHeader(raw: string | null): DriveFileSource | null {
+  if (!raw) return null
+  try {
+    return JSON.parse(decodeURIComponent(raw)) as DriveFileSource | null
+  } catch {
+    return null
+  }
+}
+
+export type SavedDriveLink = { source: 'board_resources' | 'document_references' | 'agenda_items' | 'meeting_minutes'; id: string }
+
+/** Batch lookup of whose Drive each saved link comes from. Keys are "<source>:<id>". */
+export async function fetchDriveSources(items: SavedDriveLink[]): Promise<Record<string, DriveFileSource | null>> {
+  if (items.length === 0) return {}
+  const t = await currentToken()
+  const res = await driveRequest<{ sources: Record<string, DriveFileSource | null> }>('?action=sources', t, {
+    method: 'POST',
+    body: JSON.stringify({ items }),
+  })
+  return res.sources
 }

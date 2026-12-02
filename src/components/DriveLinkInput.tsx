@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { parseDriveLink, driveLinkError, DRIVE_KIND_LABELS, type DriveLinkMode } from '../lib/driveLinks'
 import { checkDriveLink, getPortalEmail, type DriveCheckResult } from '../lib/drive'
+import DriveSourceLabel from './DriveSourceLabel'
 
 interface Props {
   value: string
@@ -115,6 +116,12 @@ export default function DriveLinkInput({
             <span className="font-medium">{check.result.name}</span>
             {check.result.kind !== 'folder' && <> ({DRIVE_KIND_LABELS[check.result.kind] ?? 'File'})</>}. Board members
             will be able to view it here.
+            {check.result.source && (
+              <>
+                <br />
+                <DriveSourceLabel source={check.result.source} className="text-gray-500" />
+              </>
+            )}
           </p>
         ) : check.status === 'error' ? (
           <p className="text-gray-500">Couldn't check access right now — you can still save.</p>

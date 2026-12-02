@@ -13,7 +13,7 @@ function getCorsHeaders(_requestOrigin?: string | null): Record<string, string> 
     "Access-Control-Allow-Headers":
       "authorization, x-client-info, apikey, content-type",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Expose-Headers": "content-type, content-disposition, x-file-name, x-file-kind",
+    "Access-Control-Expose-Headers": "content-type, content-disposition, x-file-name, x-file-kind, x-file-source",
   };
 }
 
@@ -228,12 +228,50 @@ interface PortalFileMeta {
   name: string;
   mimeType: string;
   parents?: string[];
+  owners?: { displayName?: string; emailAddress?: string }[];
+  driveId?: string;
+}
+
+/** Whose Google Drive a file lives in: a person's My Drive, or a shared drive. */
+interface FileSource {
+  type: "person" | "shared_drive";
+  name: string;
+  email?: string;
+}
+
+const sharedDriveNames = new Map<string, string>();
+
+async function describeSource(meta: PortalFileMeta): Promise<FileSource | null> {
+  if (meta.driveId) {
+    let name = sharedDriveNames.get(meta.driveId);
+    if (!name) {
+      try {
+        const token = await getGoogleAccessToken();
+        const res = await fetchWithTimeout(
+          `https://www.googleapis.com/drive/v3/drives/${meta.driveId}?fields=name`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        name = res.ok ? ((await res.json()).name as string) : "a shared drive";
+      } catch {
+        name = "a shared drive";
+      }
+      sharedDriveNames.set(meta.driveId, name);
+    }
+    return { type: "shared_drive", name };
+  }
+  const owner = meta.owners?.[0];
+  if (!owner) return null;
+  return {
+    type: "person",
+    name: owner.displayName || owner.emailAddress || "Unknown",
+    email: owner.emailAddress,
+  };
 }
 
 /** Metadata as the portal (service account) sees it; null = not shared with the portal / not found. */
 async function getPortalFileMeta(fileId: string): Promise<PortalFileMeta | null> {
   const token = await getGoogleAccessToken();
-  const fields = encodeURIComponent("id,name,mimeType,parents");
+  const fields = encodeURIComponent("id,name,mimeType,parents,owners(displayName,emailAddress),driveId");
   const res = await fetchWithTimeout(
     `https://www.googleapis.com/drive/v3/files/${fileId}?fields=${fields}&supportsAllDrives=true`,
     { headers: { Authorization: `Bearer ${token}` } }
@@ -446,7 +484,49 @@ async function handleCheck(link: string): Promise<Response> {
     name: meta.name,
     kind,
     previewable: kind in { doc: 1, sheet: 1, slides: 1, drawing: 1, pdf: 1, image: 1 },
+    source: await describeSource(meta),
   });
+}
+
+/** The saved Drive link for a row the caller can see (RLS), or null. */
+async function linkForRow(
+  supabase: ReturnType<typeof createClient>,
+  source: string,
+  rowId: string
+): Promise<string | null> {
+  const src = CONTENT_SOURCES[source];
+  if (!src || !rowId) return null;
+  const { data: row } = await supabase.from(src.table).select(src.column).eq("id", rowId).maybeSingle();
+  return row ? ((row as Record<string, string | null>)[src.column] ?? null) : null;
+}
+
+/**
+ * Batch "whose Drive is this from?" for saved links, e.g. a meeting's materials.
+ * Body: { items: [{ source, id }] }. Returns { sources: { "<source>:<id>": FileSource | null } }
+ * (null = not a Drive file, or not shared with the portal).
+ */
+async function handleSources(
+  supabase: ReturnType<typeof createClient>,
+  body: { items?: { source: string; id: string }[] }
+): Promise<Response> {
+  const items = (body.items ?? []).slice(0, 100);
+  const result: Record<string, FileSource | null> = {};
+  const queue = [...items];
+  async function worker() {
+    for (let item = queue.shift(); item; item = queue.shift()) {
+      const key = `${item.source}:${item.id}`;
+      try {
+        const link = await linkForRow(supabase, item.source, item.id);
+        const parsed = link ? parseDriveLink(link) : null;
+        const meta = parsed && (parsed.kind === "file" || parsed.kind === "folder") ? await getPortalFileMeta(parsed.id!) : null;
+        result[key] = meta ? await describeSource(meta) : null;
+      } catch {
+        result[key] = null;
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(6, items.length) }, worker));
+  return jsonResponse({ sources: result });
 }
 
 // Which saved link a viewer may stream. The row is read with the CALLER's JWT,
@@ -534,6 +614,7 @@ async function handleContent(
       "Content-Disposition": `${disposition}; filename*=UTF-8''${encodeURIComponent(fileName)}`,
       "X-File-Name": encodeURIComponent(fileName),
       "X-File-Kind": kind,
+      "X-File-Source": encodeURIComponent(JSON.stringify(await describeSource(meta))),
       "Cache-Control": "private, no-store",
     },
   });
@@ -586,6 +667,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     if (req.method === "GET" && action === "check") {
       return await handleCheck(url.searchParams.get("url") ?? "");
+    }
+
+    if (req.method === "POST" && action === "sources") {
+      return await handleSources(supabase, await req.json());
     }
 
     if (req.method === "GET" && action === "content") {

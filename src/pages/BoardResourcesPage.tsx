@@ -3,6 +3,8 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import DriveViewer from '../components/DriveViewer'
 import DriveLinkInput from '../components/DriveLinkInput'
+import DriveSourceLabel from '../components/DriveSourceLabel'
+import { useDriveSources, driveSourceKey } from '../hooks/useDriveSources'
 import { driveLinkError } from '../lib/driveLinks'
 import ActionItemForm from '../components/ActionItemForm'
 import type { BoardResource, ResourceActionTag } from '../types/database'
@@ -40,6 +42,10 @@ export default function BoardResourcesPage() {
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [viewerFile, setViewerFile] = useState<{ id: string; url: string; title: string } | null>(null)
+  // Whose Google Drive each document comes from
+  const driveSources = useDriveSources(
+    resources.filter((r) => !r.is_folder && r.drive_url).map((r) => ({ source: 'board_resources' as const, id: r.id }))
+  )
 
   // Action-tag filter
   const [tagFilter, setTagFilter] = useState<ResourceActionTag | 'all'>('all')
@@ -518,6 +524,10 @@ export default function BoardResourcesPage() {
                         {resource.description && (
                           <p className="text-xs text-gray-500 mt-0.5 ml-7">{resource.description}</p>
                         )}
+                        <DriveSourceLabel
+                          source={driveSources[driveSourceKey('board_resources', resource.id)]}
+                          className="block text-[11px] text-gray-400 mt-0.5 ml-7"
+                        />
                       </div>
 
                       {isOfficer && (

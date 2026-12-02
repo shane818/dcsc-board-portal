@@ -4,6 +4,8 @@ import { useAuth } from '../../context/AuthContext'
 import DriveViewer from '../DriveViewer'
 import DriveLinkInput from '../DriveLinkInput'
 import { driveLinkError } from '../../lib/driveLinks'
+import DriveSourceLabel from '../DriveSourceLabel'
+import { useDriveSources, driveSourceKey } from '../../hooks/useDriveSources'
 
 interface MaterialEntry {
   id: string
@@ -71,6 +73,8 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
   }, [meetingId, refetchCount])
 
   const refetch = () => setRefetchCount((c) => c + 1)
+  // Whose Google Drive each material comes from
+  const driveSources = useDriveSources(materials.map((m) => ({ source: 'document_references' as const, id: m.id })))
 
   function resetForm() {
     setLabel('')
@@ -235,6 +239,15 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
                 )}
                 <p className="text-[10px] text-gray-400 mt-0.5">
                   Added by {m.uploader_name ?? 'Unknown'} · {formatRelative(m.created_at)}
+                  {driveSources[driveSourceKey('document_references', m.id)] && (
+                    <>
+                      {' · '}
+                      <DriveSourceLabel
+                        source={driveSources[driveSourceKey('document_references', m.id)]}
+                        className=""
+                      />
+                    </>
+                  )}
                 </p>
               </div>
               {canDelete(m) && (

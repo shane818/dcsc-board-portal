@@ -6,6 +6,8 @@ import DriveLinkInput from '../components/DriveLinkInput'
 import { driveLinkError } from '../lib/driveLinks'
 import type { DriveSource } from '../lib/drive'
 import { useDriveLinkPrompt } from '../hooks/useDriveLinkPrompt'
+import DriveSourceLabel from '../components/DriveSourceLabel'
+import { useDriveSources, driveSourceKey } from '../hooks/useDriveSources'
 import AttendanceSection from '../components/meetings/AttendanceSection'
 import PendingMinutesSection from '../components/meetings/PendingMinutesSection'
 import MeetingMaterialsSection from '../components/meetings/MeetingMaterialsSection'
@@ -236,6 +238,11 @@ export default function MeetingDetailPage() {
   const [minutesInitialized, setMinutesInitialized] = useState(false)
   const [viewerFile, setViewerFile] = useState<{ url: string; title: string; source?: DriveSource } | null>(null)
   const driveLinkPrompt = useDriveLinkPrompt()
+  // Whose Google Drive each linked agenda file / minutes document comes from
+  const driveSources = useDriveSources([
+    ...agendaItems.filter((a) => a.drive_file_url).map((a) => ({ source: 'agenda_items' as const, id: a.id })),
+    ...(minutes?.drive_file_url ? [{ source: 'meeting_minutes' as const, id: minutes.id }] : []),
+  ])
   // Minute-taker assignment control
   const [showAssignMinuteTaker, setShowAssignMinuteTaker] = useState(false)
   const [assigningMinuteTaker, setAssigningMinuteTaker] = useState(false)
@@ -1285,6 +1292,13 @@ export default function MeetingDetailPage() {
                           File
                         </button>
                       )}
+                      {item.drive_file_url && (
+                        <DriveSourceLabel
+                          source={driveSources[driveSourceKey('agenda_items', item.id)]}
+                          className="text-[11px] text-gray-400"
+                          prefix="from"
+                        />
+                      )}
                     </div>
                     {item.presenters && item.presenters.length > 0 && (
                       <span className="text-sm text-gray-500">
@@ -1707,6 +1721,12 @@ export default function MeetingDetailPage() {
               >
                 View minutes document &rarr;
               </button>
+            )}
+            {minutes.drive_file_url && (
+              <DriveSourceLabel
+                source={driveSources[driveSourceKey('meeting_minutes', minutes.id)]}
+                className="block text-xs text-gray-400"
+              />
             )}
             {isOfficer && (
               <div>
