@@ -50,7 +50,7 @@ export default function DocumentsPage() {
   const { data: files, isLoading: filesLoading, error: filesError } = useDriveFiles(selectedCommitteeId)
   const [openingFileId, setOpeningFileId] = useState<string | null>(null)
   const [fileError, setFileError] = useState<string | null>(null)
-  const [viewerFile, setViewerFile] = useState<{ url: string; title: string } | null>(null)
+  const [viewerFile, setViewerFile] = useState<{ url: string; title: string; committeeId: string; fileId: string } | null>(null)
 
   // Officers see all active committees; members see only their own
   const committeesLoading = isOfficer ? allCommitteesLoading : membershipsLoading
@@ -65,7 +65,7 @@ export default function DocumentsPage() {
     setFileError(null)
     try {
       const result = await getDriveFileUrl(file.id, selectedCommitteeId, session.access_token)
-      setViewerFile({ url: result.webViewLink, title: file.name })
+      setViewerFile({ url: result.webViewLink, title: file.name, committeeId: selectedCommitteeId, fileId: file.id })
     } catch (err) {
       setFileError(`Failed to open "${file.name}": ${(err as Error).message}`)
     } finally {
@@ -208,6 +208,7 @@ export default function DocumentsPage() {
         <DriveViewer
           url={viewerFile.url}
           title={viewerFile.title}
+          source={{ source: 'committee', committeeId: viewerFile.committeeId, fileId: viewerFile.fileId }}
           onClose={() => setViewerFile(null)}
         />
       )}

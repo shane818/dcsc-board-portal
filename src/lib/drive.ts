@@ -1,4 +1,5 @@
 import type { DriveFile, DriveFileUrl } from '../types/database'
+import { supabase } from './supabase'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL
 const FUNCTIONS_BASE = `${SUPABASE_URL}/functions/v1/drive`
@@ -50,3 +51,80 @@ export async function getDriveFileUrl(
   )
 }
 
+
+// ---- "Share with the portal" ----
+
+async function currentToken(): Promise<string> {
+  const { data } = await supabase.auth.getSession()
+  const token = data.session?.access_token
+  if (!token) throw new Error('Your session has expired. Please sign in again.')
+  return token
+}
+
+let portalEmailPromise: Promise<string | null> | null = null
+
+/** The portal's Google Drive address (service account) members share files with. */
+export function getPortalEmail(): Promise<string | null> {
+  if (!portalEmailPromise) {
+    portalEmailPromise = currentToken()
+      .then((t) => driveRequest<{ email: string | null }>('?action=portal-email', t))
+      .then((r) => r.email)
+      .catch(() => {
+        portalEmailPromise = null // retry next time
+        return null
+      })
+  }
+  return portalEmailPromise
+}
+
+export type DriveCheckResult =
+  | { ok: true; name: string; kind: string; previewable: boolean }
+  | { ok: false; reason: 'not_shared' | 'invalid' | 'not_drive'; linkKind?: string }
+
+/** Ask the portal whether it can open a pasted Drive link (and get the file's name). */
+export async function checkDriveLink(url: string): Promise<DriveCheckResult> {
+  const t = await currentToken()
+  return driveRequest<DriveCheckResult>(`?action=check&url=${encodeURIComponent(url)}`, t)
+}
+
+/** Where a saved document link lives, so the portal can stream it for the viewer. */
+export type DriveSource =
+  | { source: 'board_resources' | 'document_references' | 'agenda_items' | 'meeting_minutes'; id: string }
+  | { source: 'committee'; committeeId: string; fileId: string }
+
+export interface DriveContent {
+  blob: Blob
+  fileName: string
+  kind: string
+}
+
+/**
+ * Fetch the file through the portal. Throws an Error whose `reason` is
+ * 'not_shared' | 'too_large' | 'folder' | 'other' | ... when it can't.
+ */
+export async function fetchDriveContent(src: DriveSource): Promise<DriveContent> {
+  const t = await currentToken()
+  const qs =
+    src.source === 'committee'
+      ? `source=committee&committee_id=${src.committeeId}&file_id=${encodeURIComponent(src.fileId)}`
+      : `source=${src.source}&id=${src.id}`
+  const res = await fetch(`${FUNCTIONS_BASE}?action=content&${qs}`, {
+    headers: { Authorization: `Bearer ${t}` },
+  })
+  if (!res.ok) {
+    let body: { error?: string; reason?: string } = {}
+    try {
+      body = await res.json()
+    } catch {
+      /* non-JSON error */
+    }
+    const err = new Error(body.error ?? `Request failed with status ${res.status}`) as Error & { reason?: string }
+    err.reason = body.reason ?? (res.status === 403 ? 'forbidden' : 'error')
+    throw err
+  }
+  return {
+    blob: await res.blob(),
+    fileName: decodeURIComponent(res.headers.get('x-file-name') ?? 'document'),
+    kind: res.headers.get('x-file-kind') ?? 'other',
+  }
+}

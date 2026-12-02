@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { useAllActionItems } from '../hooks/useActionItems'
 import ActionItemForm from '../components/ActionItemForm'
+import DriveViewer from '../components/DriveViewer'
 import type { ActionItem, ActionItemPriority, ActionItemStatus } from '../types/database'
 
 type StatusFilter = 'active' | 'all' | 'completed'
@@ -34,6 +35,7 @@ export default function ActionItemsPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active')
   const [assigneeFilter, setAssigneeFilter] = useState<AssigneeFilter>('mine')
   const [showForm, setShowForm] = useState(false)
+  const [viewerFile, setViewerFile] = useState<{ id: string; url: string; title: string } | null>(null)
   const [editingItem, setEditingItem] = useState<ActionItem | null>(null)
 
   const { data: items, isLoading, error, refetch } = useAllActionItems({
@@ -164,15 +166,17 @@ export default function ActionItemsPage() {
                       {item.title}
                       {item.source && (
                         item.source.drive_url ? (
-                          <a
-                            href={item.source.drive_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => e.stopPropagation()}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              if (item.source_resource_id && item.source?.drive_url)
+                                setViewerFile({ id: item.source_resource_id, url: item.source.drive_url, title: item.source.title })
+                            }}
                             className="ml-2 text-xs font-normal text-navy hover:underline"
                           >
                             📄 from board materials
-                          </a>
+                          </button>
                         ) : (
                           <span className="ml-2 text-xs font-normal text-gray-400">📄 from board materials</span>
                         )
@@ -224,6 +228,15 @@ export default function ActionItemsPage() {
           existingItem={editingItem ?? undefined}
           onSave={handleFormSave}
           onCancel={handleFormCancel}
+        />
+      )}
+
+      {viewerFile && (
+        <DriveViewer
+          url={viewerFile.url}
+          title={viewerFile.title}
+          source={{ source: 'board_resources', id: viewerFile.id }}
+          onClose={() => setViewerFile(null)}
         />
       )}
     </div>

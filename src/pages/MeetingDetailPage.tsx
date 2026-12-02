@@ -2,6 +2,10 @@ import { useState, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import DriveViewer from '../components/DriveViewer'
+import DriveLinkInput from '../components/DriveLinkInput'
+import { driveLinkError } from '../lib/driveLinks'
+import type { DriveSource } from '../lib/drive'
+import { useDriveLinkPrompt } from '../hooks/useDriveLinkPrompt'
 import AttendanceSection from '../components/meetings/AttendanceSection'
 import PendingMinutesSection from '../components/meetings/PendingMinutesSection'
 import MeetingMaterialsSection from '../components/meetings/MeetingMaterialsSection'
@@ -230,7 +234,8 @@ export default function MeetingDetailPage() {
   const [minutesDriveUrl, setMinutesDriveUrl] = useState('')
   const [minutesSaving, setMinutesSaving] = useState(false)
   const [minutesInitialized, setMinutesInitialized] = useState(false)
-  const [minutesViewerUrl, setMinutesViewerUrl] = useState<string | null>(null)
+  const [viewerFile, setViewerFile] = useState<{ url: string; title: string; source?: DriveSource } | null>(null)
+  const driveLinkPrompt = useDriveLinkPrompt()
   // Minute-taker assignment control
   const [showAssignMinuteTaker, setShowAssignMinuteTaker] = useState(false)
   const [assigningMinuteTaker, setAssigningMinuteTaker] = useState(false)
@@ -394,6 +399,11 @@ export default function MeetingDetailPage() {
 
   async function handleSaveAgendaItem() {
     if (!id) return
+    const linkErr = driveLinkError(agendaDriveFileUrl, 'file', true)
+    if (linkErr) {
+      setSectionError(`Attached document: ${linkErr}`)
+      return
+    }
     setAgendaSaving(true)
     setSectionError(null)
     try {
@@ -754,6 +764,12 @@ export default function MeetingDetailPage() {
       return
     }
 
+    const minutesLinkErr = driveLinkError(minutesDriveUrl, 'file', true)
+    if (minutesLinkErr) {
+      setSectionError(`Final minutes document: ${minutesLinkErr}`)
+      return
+    }
+
     // Determine the final URL to archive in Board Resources.
     // Priority: (1) Drive URL provided by Secretary; (2) try auto-archive; (3) prompt user.
     let finalUrl: string | null = minutesDriveUrl.trim() || null
@@ -793,7 +809,6 @@ export default function MeetingDetailPage() {
 
       // 2. If no manual URL, attempt auto-archive
       if (!finalUrl) {
-        attemptedAutoArchive = true
         try {
           const archived = await archiveMinutes(
             {
@@ -804,17 +819,19 @@ export default function MeetingDetailPage() {
             session.access_token
           )
           finalUrl = archived.webViewLink
+          attemptedAutoArchive = true
         } catch (autoErr) {
-          // Auto-archive failed — prompt user for a manual URL
-          const manualUrl = window.prompt(
-            'Auto-archive failed: ' +
+          // Auto-archive failed — ask for a link to the approved minutes document
+          const manualUrl = await driveLinkPrompt.ask(
+            'Link the approved minutes document',
+            "The portal couldn't create the minutes PDF automatically (" +
               ((autoErr as Error).message ?? 'unknown error') +
-              '\n\nPaste the Google Drive link to the approved minutes document instead, then click OK:'
+              ').\nPaste the Google Drive link to the final minutes document instead.'
           )
-          if (!manualUrl || !manualUrl.trim()) {
+          if (!manualUrl) {
             throw new Error('Approval cancelled — no document link provided.')
           }
-          finalUrl = manualUrl.trim()
+          finalUrl = manualUrl
         }
       }
 
@@ -1164,16 +1181,13 @@ export default function MeetingDetailPage() {
                 onChange={(e) => setAgendaDuration(e.target.value)}
               />
             </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700">Link a Drive file (optional)</label>
-              <input
-                type="url"
-                placeholder="https://drive.google.com/..."
-                className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
-                value={agendaDriveFileUrl}
-                onChange={(e) => setAgendaDriveFileUrl(e.target.value)}
-              />
-            </div>
+            <DriveLinkInput
+              id="agenda-link"
+              label="Attach a document from Google Drive"
+              optional
+              value={agendaDriveFileUrl}
+              onChange={setAgendaDriveFileUrl}
+            />
             <label className="flex cursor-pointer items-center gap-2 text-sm">
               <input
                 type="checkbox"
@@ -1195,7 +1209,7 @@ export default function MeetingDetailPage() {
             <div className="flex gap-3">
               <button
                 onClick={handleSaveAgendaItem}
-                disabled={!agendaTitle || agendaSaving}
+                disabled={!agendaTitle || agendaSaving || !!driveLinkError(agendaDriveFileUrl, 'file', true)}
                 className="rounded-lg bg-navy px-4 py-2 text-sm font-medium text-white hover:bg-navy-dark disabled:opacity-50"
               >
                 {agendaSaving ? 'Saving...' : editingAgendaId ? 'Update' : 'Save'}
@@ -1259,18 +1273,17 @@ export default function MeetingDetailPage() {
                         </span>
                       )}
                       {item.drive_file_url && (
-                        <a
-                          href={item.drive_file_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                        <button
+                          type="button"
+                          onClick={() => setViewerFile({ url: item.drive_file_url!, title: item.title, source: { source: 'agenda_items', id: item.id } })}
                           className="inline-flex items-center gap-1 text-xs text-navy hover:text-navy-dark"
-                          title="View linked file"
+                          title="View attached document"
                         >
                           <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                             <path strokeLinecap="round" strokeLinejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
                           </svg>
                           File
-                        </a>
+                        </button>
                       )}
                     </div>
                     {item.presenters && item.presenters.length > 0 && (
@@ -1465,15 +1478,20 @@ export default function MeetingDetailPage() {
                   <span className="ml-2 text-sm text-gray-500">
                     &mdash; {item.assignee?.full_name ?? (item.assignee_id ? 'Former member' : 'Unassigned')}
                   </span>
-                  {item.source && item.source.drive_url && (
-                    <a
-                      href={item.source.drive_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                  {item.source && item.source.drive_url && item.source_resource_id && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setViewerFile({
+                          url: item.source!.drive_url!,
+                          title: item.source!.title,
+                          source: { source: 'board_resources', id: item.source_resource_id! },
+                        })
+                      }
                       className="ml-2 text-xs text-navy hover:underline"
                     >
                       📄 from board materials
-                    </a>
+                    </button>
                   )}
                   {item.due_date && (
                     <span className="ml-2 text-sm text-gray-400">
@@ -1636,20 +1654,16 @@ export default function MeetingDetailPage() {
             </div>
             {canEditMinutes && (
               <div className="rounded-lg border border-blue-200 bg-blue-50 p-4">
-                <label className="block text-sm font-semibold text-gray-900">
-                  Link to shared minutes document
-                </label>
-                <p className="mt-0.5 text-xs text-gray-600">
-                  Paste the Google Drive (or Docs) link where the polished minutes live.
-                  When the minutes are approved, this link will be saved to Board Resources
-                  under Approved Minutes. Leave blank to try auto-archiving the markdown content above.
+                <p className="mb-2 text-xs text-gray-600">
+                  If the final minutes live in a Google Doc, link it here. When the minutes are approved, this
+                  document is added to Board Resources under Approved Minutes. Leave it blank to use the text above.
                 </p>
-                <input
-                  type="text"
-                  placeholder="https://docs.google.com/document/d/..."
-                  className="mt-2 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
+                <DriveLinkInput
+                  id="minutes-link"
+                  label="Final minutes document"
+                  optional
                   value={minutesDriveUrl}
-                  onChange={(e) => setMinutesDriveUrl(e.target.value)}
+                  onChange={setMinutesDriveUrl}
                 />
               </div>
             )}
@@ -1688,10 +1702,10 @@ export default function MeetingDetailPage() {
             </div>
             {minutes.drive_file_url && (
               <button
-                onClick={() => setMinutesViewerUrl(minutes.drive_file_url!)}
+                onClick={() => setViewerFile({ url: minutes.drive_file_url!, title: 'Meeting Minutes', source: { source: 'meeting_minutes', id: minutes.id } })}
                 className="text-sm font-medium text-navy hover:text-navy-dark"
               >
-                View in Google Drive &rarr;
+                View minutes document &rarr;
               </button>
             )}
             {isOfficer && (
@@ -1769,13 +1783,15 @@ export default function MeetingDetailPage() {
         )}
       </div>
 
-      {minutesViewerUrl && (
+      {viewerFile && (
         <DriveViewer
-          url={minutesViewerUrl}
-          title="Meeting Minutes"
-          onClose={() => setMinutesViewerUrl(null)}
+          url={viewerFile.url}
+          title={viewerFile.title}
+          source={viewerFile.source}
+          onClose={() => setViewerFile(null)}
         />
       )}
+      {driveLinkPrompt.element}
 
       {/* Agenda Summary Email Modal */}
       {showSummaryModal && (

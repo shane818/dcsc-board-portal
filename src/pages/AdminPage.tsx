@@ -1,4 +1,6 @@
 import { useState, useEffect } from 'react'
+import DriveLinkInput from '../components/DriveLinkInput'
+import { driveLinkError, parseDriveLink } from '../lib/driveLinks'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { useAllProfiles } from '../hooks/useAllProfiles'
@@ -628,22 +630,22 @@ function CommitteesTab() {
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
 
-  function extractDriveFolderId(input: string): string {
-    const trimmed = input.trim()
-    const match = trimmed.match(/\/folders\/([A-Za-z0-9_-]+)/)
-    if (match) return match[1]
-    return trimmed
+  /** Folder ID from a pasted Drive folder link ('' → null). Validate with driveLinkError first. */
+  function folderIdFrom(input: string): string | null {
+    return parseDriveLink(input).folderId ?? null
   }
 
   async function handleCreateCommittee(e: React.FormEvent) {
     e.preventDefault()
     if (!newName.trim()) return
+    const folderErr = driveLinkError(newDriveFolderId, 'folder', true)
+    if (folderErr) { setSaveError(`Drive folder: ${folderErr}`); return }
     setSaving(true)
     setSaveError(null)
     const { error } = await supabase.from('committees').insert({
       name: newName.trim(),
       description: newDescription.trim() || null,
-      drive_folder_id: extractDriveFolderId(newDriveFolderId) || null,
+      drive_folder_id: folderIdFrom(newDriveFolderId),
     })
     if (error) { console.error('[AdminPage] create committee failed:', error); setSaveError('Failed to create committee. Please try again.') }
     else {
@@ -657,12 +659,14 @@ function CommitteesTab() {
   }
 
   async function handleUpdateCommittee(id: string) {
+    const folderErr = driveLinkError(editDriveFolderId, 'folder', true)
+    if (folderErr) { setSaveError(`Drive folder: ${folderErr}`); return }
     setSaving(true)
     setSaveError(null)
     const { error } = await supabase.from('committees').update({
       name: editName.trim(),
       description: editDescription.trim() || null,
-      drive_folder_id: extractDriveFolderId(editDriveFolderId) || null,
+      drive_folder_id: folderIdFrom(editDriveFolderId),
     }).eq('id', id)
     if (error) { console.error('[AdminPage] update committee failed:', error); setSaveError('Failed to update committee. Please try again.') }
     else {
@@ -682,7 +686,8 @@ function CommitteesTab() {
     setEditingId(committee.id)
     setEditName(committee.name)
     setEditDescription(committee.description ?? '')
-    setEditDriveFolderId(committee.drive_folder_id ?? '')
+    // Stored as an ID; show it as a link so it validates like a pasted one
+    setEditDriveFolderId(committee.drive_folder_id ? `https://drive.google.com/drive/folders/${committee.drive_folder_id}` : '')
   }
 
   return (
@@ -734,19 +739,14 @@ function CommitteesTab() {
               className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
             />
           </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700">Google Drive Folder URL</label>
-            <input
-              type="url"
-              value={newDriveFolderId}
-              onChange={(e) => setNewDriveFolderId(e.target.value)}
-              placeholder="https://drive.google.com/drive/folders/..."
-              className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
-            />
-            <p className="mt-1 text-xs text-gray-400">
-              Paste the URL of the Drive folder. Right-click the folder in Drive → Copy link.
-            </p>
-          </div>
+          <DriveLinkInput
+            id="new-committee-folder"
+            mode="folder"
+            optional
+            label="Committee documents folder in Google Drive"
+            value={newDriveFolderId}
+            onChange={setNewDriveFolderId}
+          />
           <button
             type="submit"
             disabled={saving}
@@ -795,13 +795,15 @@ function CommitteesTab() {
                             className="rounded-lg border border-gray-300 px-2 py-1 text-sm flex-1"
                           />
                         </div>
+                        <DriveLinkInput
+                          id={`edit-folder-${committee.id}`}
+                          mode="folder"
+                          optional
+                          label="Committee documents folder in Google Drive"
+                          value={editDriveFolderId}
+                          onChange={setEditDriveFolderId}
+                        />
                         <div className="flex gap-2 items-center">
-                          <input
-                            value={editDriveFolderId}
-                            onChange={(e) => setEditDriveFolderId(e.target.value)}
-                            placeholder="Drive folder URL or ID"
-                            className="rounded-lg border border-gray-300 px-2 py-1 text-sm flex-1"
-                          />
                           <button
                             onClick={() => handleUpdateCommittee(committee.id)}
                             disabled={saving}

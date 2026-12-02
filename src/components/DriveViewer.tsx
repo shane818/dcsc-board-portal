@@ -1,65 +1,39 @@
 import { useEffect, useState } from 'react'
+import { parseDriveLink, drivePreviewUrl, driveOpenUrl } from '../lib/driveLinks'
+import { fetchDriveContent, getPortalEmail, type DriveSource } from '../lib/drive'
 
 interface DriveViewerProps {
   /** The Google Drive file URL (any format — sharing link, webViewLink, etc.) */
   url: string
   /** Display title shown in the viewer header */
   title?: string
+  /**
+   * Where this link is saved. When given, the portal streams the file itself
+   * (works with no Google account) if it has been shared with the portal.
+   */
+  source?: DriveSource
   /** Called when the viewer is closed */
   onClose: () => void
 }
 
-type Target =
-  | { kind: 'file'; previewUrl: string; openUrl: string }
-  | { kind: 'folder'; openUrl: string }
-  | { kind: 'external'; previewUrl: string; openUrl: string }
+type PortalState =
+  | { status: 'loading' }
+  | { status: 'ready'; objectUrl: string; kind: string; fileName: string }
+  | { status: 'unavailable'; reason: string }
 
-/**
- * Works out what a link points at so we only try to preview what Google can
- * actually render in a frame:
- * - https://drive.google.com/file/d/FILE_ID/view, /open?id=FILE_ID
- * - https://docs.google.com/{document,spreadsheets,presentation}/d/FILE_ID/edit
- * - https://drive.google.com/drive/folders/FOLDER_ID  (folders never preview)
- * - a raw file ID
- * - anything else is framed as-is (many sites refuse to be framed)
- */
-function resolveTarget(url: string): Target {
-  const trimmed = url.trim()
-
-  if (/^[a-zA-Z0-9_-]+$/.test(trimmed)) {
-    return {
-      kind: 'file',
-      previewUrl: `https://drive.google.com/file/d/${trimmed}/preview`,
-      openUrl: `https://drive.google.com/file/d/${trimmed}/view`,
-    }
-  }
-
-  const isGoogle = /^https?:\/\/(drive|docs)\.google\.com\//i.test(trimmed)
-  if (isGoogle) {
-    const folderMatch = trimmed.match(/\/folders\/([a-zA-Z0-9_-]+)/)
-    if (folderMatch) {
-      return { kind: 'folder', openUrl: `https://drive.google.com/drive/folders/${folderMatch[1]}` }
-    }
-    const dMatch = trimmed.match(/\/d\/([a-zA-Z0-9_-]+)/) ?? trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/)
-    if (dMatch) {
-      return {
-        kind: 'file',
-        previewUrl: `https://drive.google.com/file/d/${dMatch[1]}/preview`,
-        openUrl: trimmed,
-      }
-    }
-  }
-
-  return { kind: 'external', previewUrl: trimmed, openUrl: trimmed }
-}
-
-/** If the frame hasn't loaded by then, assume it's stuck and say so. */
+/** If Google's own preview hasn't loaded by then, assume it's stuck and say so. */
 const LOAD_TIMEOUT_MS = 10000
 
-export default function DriveViewer({ url, title, onClose }: DriveViewerProps) {
-  const target = resolveTarget(url)
-  const [loaded, setLoaded] = useState(false)
+export default function DriveViewer({ url, title, source, onClose }: DriveViewerProps) {
+  const parsed = parseDriveLink(url)
+  const openUrl = driveOpenUrl(parsed)
+  const isFile = parsed.kind === 'file'
+  const usePortal = !!source && isFile
+
+  const [portal, setPortal] = useState<PortalState>(usePortal ? { status: 'loading' } : { status: 'unavailable', reason: 'no_source' })
+  const [frameLoaded, setFrameLoaded] = useState(false)
   const [timedOut, setTimedOut] = useState(false)
+  const [portalEmail, setPortalEmail] = useState<string | null>(null)
 
   // Close on Escape key
   useEffect(() => {
@@ -76,13 +50,46 @@ export default function DriveViewer({ url, title, onClose }: DriveViewerProps) {
     return () => { document.body.style.overflow = '' }
   }, [])
 
+  // Try the portal first: no Google sign-in needed when the file is shared with the portal.
+  const sourceKey = source ? JSON.stringify(source) : ''
   useEffect(() => {
-    if (target.kind === 'folder' || loaded) return
+    if (!usePortal || !source) return
+    let objectUrl: string | null = null
+    let cancelled = false
+    fetchDriveContent(source)
+      .then((c) => {
+        if (cancelled) return
+        objectUrl = URL.createObjectURL(c.blob)
+        setPortal({ status: 'ready', objectUrl, kind: c.kind, fileName: c.fileName })
+      })
+      .catch((e: Error & { reason?: string }) => {
+        if (!cancelled) setPortal({ status: 'unavailable', reason: e.reason ?? 'error' })
+      })
+    return () => {
+      cancelled = true
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- sourceKey captures source
+  }, [usePortal, sourceKey])
+
+  // Browsers can't render Word/Excel/PowerPoint files, so for those keep Google's
+  // preview (works for people with Drive access) and offer the portal download.
+  const isOfficeFile = portal.status === 'ready' && portal.kind === 'office'
+  const showGoogleFrame = parsed.kind !== 'folder' && (portal.status === 'unavailable' || isOfficeFile)
+
+  useEffect(() => {
+    if (!showGoogleFrame || frameLoaded) return
     const t = window.setTimeout(() => setTimedOut(true), LOAD_TIMEOUT_MS)
     return () => window.clearTimeout(t)
-  }, [target.kind, loaded])
+  }, [showGoogleFrame, frameLoaded])
 
-  const openLabel = target.kind === 'external' ? 'Open in new tab' : 'Open in Google Drive'
+  useEffect(() => {
+    if (showGoogleFrame && parsed.kind === 'file') getPortalEmail().then(setPortalEmail)
+  }, [showGoogleFrame, parsed.kind])
+
+  const isDrive = parsed.kind === 'file' || parsed.kind === 'folder'
+  const openLabel = isDrive ? 'Open in Google Drive' : 'Open in new tab'
+  const googleFrameSrc = parsed.kind === 'file' && parsed.fileId ? drivePreviewUrl(parsed.fileId) : parsed.url
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black/70" onClick={onClose}>
@@ -97,8 +104,17 @@ export default function DriveViewer({ url, title, onClose }: DriveViewerProps) {
           </h2>
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          {portal.status === 'ready' && (
+            <a
+              href={portal.objectUrl}
+              download={portal.fileName}
+              className="border border-gray-300 bg-white rounded-lg px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+            >
+              Download
+            </a>
+          )}
           <a
-            href={target.openUrl}
+            href={openUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="border border-gray-300 bg-white rounded-lg px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
@@ -117,49 +133,76 @@ export default function DriveViewer({ url, title, onClose }: DriveViewerProps) {
         </div>
       </div>
 
-      {target.kind === 'folder' ? (
-        <div className="flex flex-1 items-center justify-center p-4" onClick={(e) => e.stopPropagation()}>
-          <div className="max-w-md rounded-xl bg-white p-8 text-center shadow-sm">
-            <h3 className="text-base font-semibold text-gray-900">This link is a Google Drive folder</h3>
-            <p className="mt-2 text-sm text-gray-500">
-              Folders can't be previewed inside the portal. Open it in Google Drive to see its files.
-            </p>
-            <a
-              href={target.openUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-5 inline-block rounded-lg bg-navy px-4 py-2 text-sm font-medium text-white hover:bg-navy-dark"
-            >
-              Open folder in Google Drive
-            </a>
-          </div>
+      {parsed.kind === 'folder' ? (
+        <CenteredCard onClick={(e) => e.stopPropagation()}>
+          <h3 className="text-base font-semibold text-gray-900">This link is a Google Drive folder</h3>
+          <p className="mt-2 text-sm text-gray-500">
+            Folders can't be previewed inside the portal. Open it in Google Drive to see its files.
+          </p>
+          <a
+            href={openUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-5 inline-block rounded-lg bg-navy px-4 py-2 text-sm font-medium text-white hover:bg-navy-dark"
+          >
+            Open folder in Google Drive
+          </a>
+        </CenteredCard>
+      ) : portal.status === 'loading' ? (
+        <div className="flex flex-1 items-center justify-center" onClick={(e) => e.stopPropagation()}>
+          <div className="h-8 w-8 animate-spin rounded-full border-4 border-white border-t-transparent" />
+        </div>
+      ) : portal.status === 'ready' && !isOfficeFile ? (
+        <div className="flex-1 p-1 sm:p-4" onClick={(e) => e.stopPropagation()}>
+          {portal.kind === 'image' ? (
+            <div className="flex h-full items-center justify-center rounded-lg bg-white p-2">
+              <img src={portal.objectUrl} alt={title ?? portal.fileName} className="max-h-full max-w-full object-contain" />
+            </div>
+          ) : (
+            // PDF (Google Docs/Sheets/Slides are converted to PDF by the portal)
+            <iframe src={portal.objectUrl} className="h-full w-full rounded-lg bg-white" title={title ?? 'Document preview'} />
+          )}
         </div>
       ) : (
         <>
-          {/* Always-visible hint: a cross-origin frame can't tell us when Google refused it. */}
+          {/* Fallback: Google's own preview, which needs the viewer's own Google access. */}
           <div
-            className={`px-6 py-2 text-xs ${timedOut && !loaded ? 'bg-amber-50 text-amber-800' : 'bg-gray-50 text-gray-500'}`}
+            className={`px-6 py-2 text-xs ${timedOut && !frameLoaded ? 'bg-amber-50 text-amber-800' : 'bg-gray-50 text-gray-600'}`}
             onClick={(e) => e.stopPropagation()}
           >
-            {timedOut && !loaded ? 'The preview is taking a long time to load. ' : 'Preview blank or asking you to sign in? '}
-            {target.kind === 'external'
-              ? 'Some websites block previews inside other sites.'
-              : 'Your Google account needs access to this file, and your browser must allow Google sign-in inside this page.'}{' '}
-            <a href={target.openUrl} target="_blank" rel="noopener noreferrer" className="font-medium underline">
+            {isOfficeFile ? (
+              <>
+                This is a Word, Excel or PowerPoint file, so the preview comes from Google Drive and needs your own
+                Google access. Blank? Use <b>Download</b> above, or{' '}
+              </>
+            ) : !isDrive ? (
+              <>Some websites block previews inside other sites. </>
+            ) : (
+              <>
+                {timedOut && !frameLoaded ? 'The preview is taking a long time to load. ' : 'Preview blank or asking you to sign in? '}
+                {portal.status === 'unavailable' && portal.reason === 'too_large'
+                  ? 'This file is too large to show through the portal, so it only opens for people with their own Google access.'
+                  : "This file hasn't been shared with the portal, so it only opens for people with their own Google access."}
+                {portal.status === 'unavailable' && portal.reason !== 'too_large' && portalEmail && (
+                  <> Ask whoever added it to share it with <span className="font-medium">{portalEmail}</span> (Viewer).</>
+                )}{' '}
+              </>
+            )}
+            <a href={openUrl} target="_blank" rel="noopener noreferrer" className="font-medium underline">
               {openLabel}
             </a>{' '}
             instead.
           </div>
 
           <div className="relative flex-1 p-1 sm:p-4" onClick={(e) => e.stopPropagation()}>
-            {!loaded && (
+            {!frameLoaded && (
               <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
                 <div className="h-8 w-8 animate-spin rounded-full border-4 border-navy border-t-transparent" />
               </div>
             )}
             <iframe
-              src={target.previewUrl}
-              onLoad={() => setLoaded(true)}
+              src={googleFrameSrc}
+              onLoad={() => setFrameLoaded(true)}
               className="h-full w-full rounded-lg bg-white"
               allow="autoplay"
               sandbox="allow-same-origin allow-scripts allow-popups allow-forms"
@@ -168,6 +211,14 @@ export default function DriveViewer({ url, title, onClose }: DriveViewerProps) {
           </div>
         </>
       )}
+    </div>
+  )
+}
+
+function CenteredCard({ children, onClick }: { children: React.ReactNode; onClick?: (e: React.MouseEvent) => void }) {
+  return (
+    <div className="flex flex-1 items-center justify-center p-4" onClick={onClick}>
+      <div className="max-w-md rounded-xl bg-white p-8 text-center shadow-sm">{children}</div>
     </div>
   )
 }

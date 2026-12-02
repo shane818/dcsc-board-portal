@@ -210,7 +210,7 @@ function CommitteeDocuments({
   const { data: files, isLoading, error } = useDriveFiles(committeeId)
   const [openingFileId, setOpeningFileId] = useState<string | null>(null)
   const [fileError, setFileError] = useState<string | null>(null)
-  const [viewerFile, setViewerFile] = useState<{ url: string; title: string } | null>(null)
+  const [viewerFile, setViewerFile] = useState<{ url: string; title: string; fileId: string } | null>(null)
 
   async function handleFileClick(file: DriveFile) {
     if (!session?.access_token) return
@@ -218,7 +218,7 @@ function CommitteeDocuments({
     setFileError(null)
     try {
       const result = await getDriveFileUrl(file.id, committeeId, session.access_token)
-      setViewerFile({ url: result.webViewLink, title: file.name })
+      setViewerFile({ url: result.webViewLink, title: file.name, fileId: file.id })
     } catch (err) {
       setFileError(`Failed to open "${file.name}": ${(err as Error).message}`)
     } finally {
@@ -309,6 +309,7 @@ function CommitteeDocuments({
         <DriveViewer
           url={viewerFile.url}
           title={viewerFile.title}
+          source={{ source: 'committee', committeeId, fileId: viewerFile.fileId }}
           onClose={() => setViewerFile(null)}
         />
       )}

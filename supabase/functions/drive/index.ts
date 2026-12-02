@@ -13,6 +13,7 @@ function getCorsHeaders(_requestOrigin?: string | null): Record<string, string> 
     "Access-Control-Allow-Headers":
       "authorization, x-client-info, apikey, content-type",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Expose-Headers": "content-type, content-disposition, x-file-name, x-file-kind",
   };
 }
 
@@ -166,6 +167,82 @@ async function getFileMetadata(
   return await res.json();
 }
 
+// ---- "Share with the portal" helpers ----
+// Members share a Drive file (or folder) with the service account's email, then
+// paste the link. The portal can then read the file itself, so other board
+// members can view it without any Google access of their own.
+
+function portalEmail(): string | null {
+  try {
+    return JSON.parse(Deno.env.get("GOOGLE_SERVICE_ACCOUNT_KEY") ?? "{}").client_email ?? null;
+  } catch {
+    return null;
+  }
+}
+
+const DRIVE_ID = /^[A-Za-z0-9_-]{10,}$/;
+
+/** Mirrors src/lib/driveLinks.ts parseDriveLink(). */
+function parseDriveLink(raw: string): { kind: "file" | "folder" | "not_drive" | "invalid"; id?: string } {
+  const text = (raw ?? "").trim();
+  if (!text) return { kind: "invalid" };
+  if (DRIVE_ID.test(text)) return { kind: "file", id: text };
+  let u: URL;
+  try {
+    u = new URL(text);
+  } catch {
+    return { kind: "invalid" };
+  }
+  if (!/^(drive|docs)\.google\.com$/i.test(u.hostname)) return { kind: "not_drive" };
+  const folder = u.pathname.match(/\/folders\/([A-Za-z0-9_-]{10,})/);
+  if (folder) return { kind: "folder", id: folder[1] };
+  const d = u.pathname.match(/\/d\/([A-Za-z0-9_-]{10,})/);
+  if (d) return { kind: "file", id: d[1] };
+  const q = u.searchParams.get("id");
+  if (q && DRIVE_ID.test(q)) return { kind: "file", id: q };
+  return { kind: "invalid" };
+}
+
+type FileKind = "doc" | "sheet" | "slides" | "drawing" | "pdf" | "image" | "office" | "folder" | "other";
+
+const GOOGLE_EXPORTABLE: Record<string, FileKind> = {
+  "application/vnd.google-apps.document": "doc",
+  "application/vnd.google-apps.spreadsheet": "sheet",
+  "application/vnd.google-apps.presentation": "slides",
+  "application/vnd.google-apps.drawing": "drawing",
+};
+
+const GOOGLE_EXPORTABLE_KINDS: Record<string, true> = { doc: true, sheet: true, slides: true, drawing: true };
+
+function classify(mimeType: string): FileKind {
+  if (GOOGLE_EXPORTABLE[mimeType]) return GOOGLE_EXPORTABLE[mimeType];
+  if (mimeType === "application/vnd.google-apps.folder") return "folder";
+  if (mimeType === "application/pdf") return "pdf";
+  if (mimeType.startsWith("image/")) return "image";
+  if (/msword|ms-excel|ms-powerpoint|officedocument/.test(mimeType)) return "office";
+  return "other";
+}
+
+interface PortalFileMeta {
+  id: string;
+  name: string;
+  mimeType: string;
+  parents?: string[];
+}
+
+/** Metadata as the portal (service account) sees it; null = not shared with the portal / not found. */
+async function getPortalFileMeta(fileId: string): Promise<PortalFileMeta | null> {
+  const token = await getGoogleAccessToken();
+  const fields = encodeURIComponent("id,name,mimeType,parents");
+  const res = await fetchWithTimeout(
+    `https://www.googleapis.com/drive/v3/files/${fileId}?fields=${fields}&supportsAllDrives=true`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  if (res.status === 404 || res.status === 403) return null;
+  if (!res.ok) throw new Error(`Drive API get failed: ${await res.text()}`);
+  return await res.json();
+}
+
 // ---- Supabase Helpers ----
 
 function createAuthenticatedClient(authHeader: string) {
@@ -269,7 +346,7 @@ async function handleList(
   if (!looksValid) {
     return jsonResponse({
       files: [],
-      message: `No valid Drive folder configured (got: "${trimmed}"). Go to Admin → Committees and paste the folder ID from the Drive URL.`,
+      message: `No valid Drive folder configured (got: "${trimmed}"). Go to Admin → Committees and paste the folder's Google Drive link.`,
     });
   }
 
@@ -356,6 +433,112 @@ async function handleRegister(
   return jsonResponse(data, 201);
 }
 
+async function handleCheck(link: string): Promise<Response> {
+  const parsed = parseDriveLink(link);
+  if (parsed.kind === "invalid" || parsed.kind === "not_drive") {
+    return jsonResponse({ ok: false, reason: parsed.kind });
+  }
+  const meta = await getPortalFileMeta(parsed.id!);
+  if (!meta) return jsonResponse({ ok: false, reason: "not_shared", linkKind: parsed.kind });
+  const kind = classify(meta.mimeType);
+  return jsonResponse({
+    ok: true,
+    name: meta.name,
+    kind,
+    previewable: kind in { doc: 1, sheet: 1, slides: 1, drawing: 1, pdf: 1, image: 1 },
+  });
+}
+
+// Which saved link a viewer may stream. The row is read with the CALLER's JWT,
+// so existing RLS decides visibility; raw file IDs are never accepted here.
+const CONTENT_SOURCES: Record<string, { table: string; column: string }> = {
+  board_resources: { table: "board_resources", column: "drive_url" },
+  document_references: { table: "document_references", column: "drive_file_id" },
+  agenda_items: { table: "agenda_items", column: "drive_file_url" },
+  meeting_minutes: { table: "meeting_minutes", column: "drive_file_url" },
+};
+
+async function handleContent(
+  supabase: ReturnType<typeof createClient>,
+  userId: string,
+  params: URLSearchParams
+): Promise<Response> {
+  const source = params.get("source") ?? "";
+  let fileId: string | null = null;
+  let committeeFolderId: string | null = null;
+
+  if (source === "committee") {
+    // Files listed from a committee's Drive folder (Documents / Committees pages)
+    const committeeId = params.get("committee_id");
+    const requested = params.get("file_id");
+    if (!committeeId || !requested || !DRIVE_ID.test(requested)) return errorResponse("Missing committee_id or file_id");
+    const { allowed, driveFolderId } = await checkCommitteeAccess(supabase, userId, committeeId);
+    if (!allowed) return errorResponse("Not authorized to access this committee", 403);
+    fileId = requested;
+    committeeFolderId = driveFolderId;
+  } else {
+    const src = CONTENT_SOURCES[source];
+    const rowId = params.get("id");
+    if (!src || !rowId) return errorResponse("Unknown source or missing id");
+    const { data: row } = await supabase.from(src.table).select(src.column).eq("id", rowId).maybeSingle();
+    const link = row ? (row as Record<string, string | null>)[src.column] : null;
+    if (!link) return errorResponse("Not found, or you do not have access", 403);
+    const parsed = parseDriveLink(link);
+    if (parsed.kind !== "file") return jsonResponse({ error: "Not a Drive file", reason: parsed.kind }, 422);
+    fileId = parsed.id!;
+  }
+
+  const meta = await getPortalFileMeta(fileId);
+  if (!meta) return jsonResponse({ error: "The portal cannot open this file", reason: "not_shared" }, 404);
+  if (committeeFolderId && !(meta.parents ?? []).includes(committeeFolderId)) {
+    return errorResponse("File is not in this committee's folder", 403);
+  }
+
+  const kind = classify(meta.mimeType);
+  if (kind === "folder" || kind === "other") {
+    return jsonResponse({ error: "This item can't be shown in the portal", reason: kind }, 422);
+  }
+
+  const token = await getGoogleAccessToken();
+  const exportPdf = kind in GOOGLE_EXPORTABLE_KINDS;
+  const driveUrl = exportPdf
+    ? `https://www.googleapis.com/drive/v3/files/${fileId}/export?mimeType=application%2Fpdf&supportsAllDrives=true`
+    : `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media&supportsAllDrives=true`;
+  // Timeout covers the response headers only; the body then streams through.
+  const res = await fetchWithTimeout(driveUrl, { headers: { Authorization: `Bearer ${token}` } }, 30000);
+  if (!res.ok || !res.body) {
+    const err = await res.text();
+    const tooLarge = /exportSizeLimitExceeded|too large/i.test(err);
+    return jsonResponse(
+      { error: tooLarge ? "File is too large to show in the portal" : "Drive download failed", reason: tooLarge ? "too_large" : "drive_error" },
+      tooLarge ? 413 : 502
+    );
+  }
+
+  await supabase.from("audit_log").insert({
+    profile_id: userId,
+    action: "view",
+    resource_type: "document",
+    resource_id: fileId,
+    metadata: { source, row_id: params.get("id"), committee_id: params.get("committee_id"), filename: meta.name },
+  });
+
+  const contentType = exportPdf ? "application/pdf" : meta.mimeType || "application/octet-stream";
+  const fileName = exportPdf ? `${meta.name}.pdf` : meta.name;
+  const disposition = kind === "office" ? "attachment" : "inline";
+  return new Response(res.body, {
+    status: 200,
+    headers: {
+      ...corsHeaders,
+      "Content-Type": contentType,
+      "Content-Disposition": `${disposition}; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+      "X-File-Name": encodeURIComponent(fileName),
+      "X-File-Kind": kind,
+      "Cache-Control": "private, no-store",
+    },
+  });
+}
+
 // ---- Main Handler ----
 
 Deno.serve(async (req: Request): Promise<Response> => {
@@ -397,12 +580,24 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return await handleUrl(supabase, userId, fileId, committeeId);
     }
 
+    if (req.method === "GET" && action === "portal-email") {
+      return jsonResponse({ email: portalEmail() });
+    }
+
+    if (req.method === "GET" && action === "check") {
+      return await handleCheck(url.searchParams.get("url") ?? "");
+    }
+
+    if (req.method === "GET" && action === "content") {
+      return await handleContent(supabase, userId, url.searchParams);
+    }
+
     if (req.method === "POST" && action === "register") {
       const body = await req.json();
       return await handleRegister(supabase, userId, body);
     }
 
-    return errorResponse("Unknown action. Use: list, url, or register", 404);
+    return errorResponse("Unknown action. Use: list, url, check, content, portal-email or register", 404);
   } catch (e) {
     return errorResponse(`Internal error: ${(e as Error).message}`, 500);
   }

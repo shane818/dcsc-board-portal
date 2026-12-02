@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import DriveViewer from '../components/DriveViewer'
+import DriveLinkInput from '../components/DriveLinkInput'
+import { driveLinkError } from '../lib/driveLinks'
 import ActionItemForm from '../components/ActionItemForm'
 import type { BoardResource, ResourceActionTag } from '../types/database'
 
@@ -35,7 +37,7 @@ export default function BoardResourcesPage() {
   const [actionTag, setActionTag] = useState<ResourceActionTag | ''>('')
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
-  const [viewerFile, setViewerFile] = useState<{ url: string; title: string } | null>(null)
+  const [viewerFile, setViewerFile] = useState<{ id: string; url: string; title: string } | null>(null)
 
   // Action-tag filter
   const [tagFilter, setTagFilter] = useState<ResourceActionTag | 'all'>('all')
@@ -136,8 +138,11 @@ export default function BoardResourcesPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (!title.trim()) return
-    if (formMode === 'document' && !driveUrl.trim()) return
+    if (formMode === 'document') {
+      const linkErr = driveLinkError(driveUrl)
+      if (linkErr) { setFormError(linkErr); return }
+    }
+    if (!title.trim()) { setFormError('Give it a title.'); return }
     setSaving(true)
     setFormError(null)
 
@@ -178,13 +183,16 @@ export default function BoardResourcesPage() {
     // If deleting a folder, move children to the folder's parent (un-nest them)
     if (isFolder && childCount > 0) {
       const folder = resources.find((r) => r.id === id)
-      await supabase
+      const { error: moveErr } = await supabase
         .from('board_resources')
         .update({ parent_id: folder?.parent_id ?? null })
         .eq('parent_id', id)
+      if (moveErr) { window.alert(`Could not move the folder's items: ${moveErr.message}`); return }
     }
 
-    await supabase.from('board_resources').delete().eq('id', id)
+    const { data, error } = await supabase.from('board_resources').delete().eq('id', id).select('id')
+    if (error) window.alert(`Could not delete "${name}": ${error.message}`)
+    else if (!data || data.length === 0) window.alert(`You do not have permission to delete "${name}".`)
     refetch()
   }
 
@@ -254,7 +262,7 @@ export default function BoardResourcesPage() {
                 {toVote.map((r) => (
                   <li key={r.id}>
                     <button
-                      onClick={() => r.drive_url && setViewerFile({ url: r.drive_url, title: r.title })}
+                      onClick={() => r.drive_url && setViewerFile({ id: r.id, url: r.drive_url, title: r.title })}
                       className="text-sm text-purple-900 hover:underline"
                     >
                       📄 {r.title}
@@ -317,6 +325,17 @@ export default function BoardResourcesPage() {
             <div className="text-sm text-red-600">{formError}</div>
           )}
 
+          {/* Drive link first — the title fills in from the file's name */}
+          {formMode === 'document' && (
+            <DriveLinkInput
+              id="resource-link"
+              value={driveUrl}
+              onChange={setDriveUrl}
+              onNameDetected={(name) => setTitle((cur) => cur || name)}
+              autoFocus={!editingId}
+            />
+          )}
+
           <div>
             <label className="block text-sm font-medium text-gray-700">Title</label>
             <input
@@ -324,7 +343,7 @@ export default function BoardResourcesPage() {
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder={formMode === 'folder' ? 'e.g. Meeting Templates' : 'e.g. Current Bylaws'}
+              placeholder={formMode === 'folder' ? 'e.g. Meeting Templates' : 'Filled in automatically when the portal can open the file'}
               className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
             />
           </div>
@@ -339,24 +358,6 @@ export default function BoardResourcesPage() {
               className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
             />
           </div>
-
-          {/* Drive URL — only for documents */}
-          {formMode === 'document' && (
-            <div>
-              <label className="block text-sm font-medium text-gray-700">Google Drive Link</label>
-              <input
-                type="url"
-                required
-                value={driveUrl}
-                onChange={(e) => setDriveUrl(e.target.value)}
-                placeholder="https://drive.google.com/file/d/..."
-                className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
-              />
-              <p className="mt-1 text-xs text-gray-400">
-                Paste the full Google Drive sharing link for the file.
-              </p>
-            </div>
-          )}
 
           <div>
             <label className="block text-sm font-medium text-gray-700">Category</label>
@@ -409,7 +410,7 @@ export default function BoardResourcesPage() {
           <div className="flex gap-2">
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || !title.trim() || (formMode === 'document' && !!driveLinkError(driveUrl))}
               className="bg-navy text-white rounded-lg px-4 py-2 text-sm font-medium hover:bg-navy-dark disabled:opacity-50"
             >
               {saving ? 'Saving...' : editingId ? 'Update' : formMode === 'folder' ? 'Create Folder' : 'Add Document'}
@@ -497,7 +498,7 @@ export default function BoardResourcesPage() {
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <button
-                            onClick={() => resource.drive_url && setViewerFile({ url: resource.drive_url, title: resource.title })}
+                            onClick={() => resource.drive_url && setViewerFile({ id: resource.id, url: resource.drive_url, title: resource.title })}
                             className="flex items-center gap-2 text-sm font-medium text-navy hover:text-navy-dark hover:underline text-left"
                           >
                             <span className="text-base">&#128196;</span>
@@ -558,6 +559,7 @@ export default function BoardResourcesPage() {
         <DriveViewer
           url={viewerFile.url}
           title={viewerFile.title}
+          source={{ source: 'board_resources', id: viewerFile.id }}
           onClose={() => setViewerFile(null)}
         />
       )}

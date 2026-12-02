@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import DriveViewer from '../DriveViewer'
+import DriveLinkInput from '../DriveLinkInput'
+import { driveLinkError } from '../../lib/driveLinks'
 
 interface MaterialEntry {
   id: string
@@ -35,7 +37,7 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
   const [url, setUrl] = useState('')
   const [description, setDescription] = useState('')
   const [saving, setSaving] = useState(false)
-  const [viewerFile, setViewerFile] = useState<{ url: string; title: string } | null>(null)
+  const [viewerFile, setViewerFile] = useState<{ id: string; url: string; title: string } | null>(null)
 
   useEffect(() => {
     setIsLoading(true)
@@ -79,8 +81,13 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault()
     if (!profile) return
-    if (!label.trim() || !url.trim()) {
-      setError('Label and URL are required.')
+    const linkErr = driveLinkError(url)
+    if (linkErr) {
+      setError(linkErr)
+      return
+    }
+    if (!label.trim()) {
+      setError('Give the document a name.')
       return
     }
     setSaving(true)
@@ -147,51 +154,47 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
       {/* Add form */}
       {showForm && (
         <form onSubmit={handleAdd} className="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-4 space-y-3">
+          <DriveLinkInput
+            id="material-link"
+            value={url}
+            onChange={setUrl}
+            onNameDetected={(name) => setLabel((cur) => cur || name)}
+            autoFocus
+          />
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500">
-              Label
+            <label htmlFor="material-name" className="block text-sm font-medium text-gray-700">
+              Name shown to the board
             </label>
             <input
+              id="material-name"
               type="text"
               required
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder="e.g. Q2 Financial Report"
-              className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
+              placeholder="Filled in automatically when the portal can open the file"
+              className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500">
-              Google Drive URL
+            <label htmlFor="material-note" className="block text-sm font-medium text-gray-700">
+              Note <span className="font-normal text-gray-400">(optional)</span>
             </label>
             <input
-              type="url"
-              required
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://drive.google.com/..."
-              className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500">
-              Description <span className="font-normal lowercase text-gray-400">(optional)</span>
-            </label>
-            <input
+              id="material-note"
               type="text"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Brief note for the board"
-              className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
+              placeholder="e.g. Please review before the meeting"
+              className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
             />
           </div>
           <div className="flex gap-2">
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || !!driveLinkError(url) || !label.trim()}
               className="rounded-lg bg-navy px-3 py-1.5 text-xs font-medium text-white hover:bg-navy-dark disabled:opacity-50"
             >
-              {saving ? 'Adding...' : 'Add'}
+              {saving ? 'Adding...' : 'Add to meeting'}
             </button>
             <button
               type="button"
@@ -217,7 +220,7 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
             <li key={m.id} className="flex items-start justify-between py-3">
               <div className="min-w-0 flex-1">
                 <button
-                  onClick={() => setViewerFile({ url: m.drive_file_id, title: m.filename })}
+                  onClick={() => setViewerFile({ id: m.id, url: m.drive_file_id, title: m.filename })}
                   className="text-sm font-medium text-navy hover:text-navy-dark hover:underline text-left"
                 >
                   📄 {m.filename}
@@ -247,6 +250,7 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
         <DriveViewer
           url={viewerFile.url}
           title={viewerFile.title}
+          source={{ source: 'document_references', id: viewerFile.id }}
           onClose={() => setViewerFile(null)}
         />
       )}

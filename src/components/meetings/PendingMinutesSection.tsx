@@ -5,6 +5,7 @@ import { usePendingMinutesForReview } from '../../hooks/usePendingMinutesForRevi
 import type { PendingMinutesEntry } from '../../hooks/usePendingMinutesForReview'
 import { archiveMinutes } from '../../lib/archiveMinutes'
 import { findApprovedMinutesFolderId } from '../../lib/approvedMinutesFolder'
+import { useDriveLinkPrompt } from '../../hooks/useDriveLinkPrompt'
 
 interface Props {
   reviewingMeetingId: string
@@ -29,6 +30,7 @@ export default function PendingMinutesSection({ reviewingMeetingId, canEdit }: P
   const [savingId, setSavingId] = useState<string | null>(null)
   const [approvingId, setApprovingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const driveLinkPrompt = useDriveLinkPrompt()
 
   if (isLoading) {
     return (
@@ -95,7 +97,7 @@ export default function PendingMinutesSection({ reviewingMeetingId, canEdit }: P
     try {
       // Try auto-archive first; if it fails, prompt for manual URL.
       let finalUrl: string | null = null
-      let attemptedAutoArchive = true
+      let attemptedAutoArchive = false
       try {
         const archived = await archiveMinutes(
           {
@@ -106,16 +108,18 @@ export default function PendingMinutesSection({ reviewingMeetingId, canEdit }: P
           session.access_token
         )
         finalUrl = archived.webViewLink
+        attemptedAutoArchive = true
       } catch (autoErr) {
-        const manualUrl = window.prompt(
-          `Auto-archive failed for "${entry.meeting_title}": ${
-            (autoErr as Error).message ?? 'unknown'
-          }\n\nPaste the Google Drive link to the approved minutes document, then click OK:`
+        const manualUrl = await driveLinkPrompt.ask(
+          'Link the approved minutes document',
+          `The portal couldn't create the PDF for "${entry.meeting_title}" automatically (${
+            (autoErr as Error).message ?? 'unknown error'
+          }).\nPaste the Google Drive link to the final minutes document instead.`
         )
-        if (!manualUrl || !manualUrl.trim()) {
+        if (!manualUrl) {
           throw new Error('Approval cancelled — no document link provided.')
         }
-        finalUrl = manualUrl.trim()
+        finalUrl = manualUrl
       }
 
       // 2. Find the approved-minutes Board Resources folder
@@ -302,6 +306,7 @@ export default function PendingMinutesSection({ reviewingMeetingId, canEdit }: P
           )
         })}
       </ul>
+      {driveLinkPrompt.element}
     </div>
   )
 }
