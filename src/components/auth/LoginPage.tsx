@@ -184,7 +184,7 @@ function EmailCodeSignIn() {
             required
             value={code}
             onChange={(e) => setCode(e.target.value)}
-            placeholder="6-digit code"
+            placeholder="Code from the email"
             className={`${inputClass} text-center text-lg tracking-[0.4em]`}
             autoFocus
           />
