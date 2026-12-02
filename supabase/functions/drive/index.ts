@@ -281,6 +281,29 @@ async function getPortalFileMeta(fileId: string): Promise<PortalFileMeta | null>
   return await res.json();
 }
 
+/**
+ * Google often reports only an account's short name (e.g. "jdoe"). When the
+ * owner is on the board roster, use their portal name instead. Uses the
+ * caller's JWT, so only names the caller may already see are used.
+ */
+async function withRosterNames(
+  supabase: ReturnType<typeof createClient>,
+  sources: (FileSource | null)[]
+): Promise<void> {
+  const emails = [...new Set(sources.filter((x) => x?.type === "person" && x.email).map((x) => x!.email!.toLowerCase()))];
+  if (emails.length === 0) return;
+  const { data } = await supabase.from("profiles").select("email, full_name").in("email", emails);
+  const byEmail = new Map(
+    ((data ?? []) as { email: string; full_name: string }[]).map((p) => [p.email.toLowerCase(), p.full_name])
+  );
+  for (const src of sources) {
+    if (src?.type !== "person" || !src.email) continue;
+    const rosterName = byEmail.get(src.email.toLowerCase());
+    if (rosterName) src.name = rosterName;
+    else if (src.name === src.email.split("@")[0]) src.name = src.email; // bare username → show the address
+  }
+}
+
 // ---- Supabase Helpers ----
 
 function createAuthenticatedClient(authHeader: string) {
@@ -471,7 +494,7 @@ async function handleRegister(
   return jsonResponse(data, 201);
 }
 
-async function handleCheck(link: string): Promise<Response> {
+async function handleCheck(supabase: ReturnType<typeof createClient>, link: string): Promise<Response> {
   const parsed = parseDriveLink(link);
   if (parsed.kind === "invalid" || parsed.kind === "not_drive") {
     return jsonResponse({ ok: false, reason: parsed.kind });
@@ -484,7 +507,11 @@ async function handleCheck(link: string): Promise<Response> {
     name: meta.name,
     kind,
     previewable: kind in { doc: 1, sheet: 1, slides: 1, drawing: 1, pdf: 1, image: 1 },
-    source: await describeSource(meta),
+    source: await (async () => {
+      const src = await describeSource(meta);
+      await withRosterNames(supabase, [src]);
+      return src;
+    })(),
   });
 }
 
@@ -526,6 +553,7 @@ async function handleSources(
     }
   }
   await Promise.all(Array.from({ length: Math.min(6, items.length) }, worker));
+  await withRosterNames(supabase, Object.values(result));
   return jsonResponse({ sources: result });
 }
 
@@ -603,6 +631,9 @@ async function handleContent(
     metadata: { source, row_id: params.get("id"), committee_id: params.get("committee_id"), filename: meta.name },
   });
 
+  const fileSource = await describeSource(meta);
+  await withRosterNames(supabase, [fileSource]);
+
   const contentType = exportPdf ? "application/pdf" : meta.mimeType || "application/octet-stream";
   const fileName = exportPdf ? `${meta.name}.pdf` : meta.name;
   const disposition = kind === "office" ? "attachment" : "inline";
@@ -614,7 +645,7 @@ async function handleContent(
       "Content-Disposition": `${disposition}; filename*=UTF-8''${encodeURIComponent(fileName)}`,
       "X-File-Name": encodeURIComponent(fileName),
       "X-File-Kind": kind,
-      "X-File-Source": encodeURIComponent(JSON.stringify(await describeSource(meta))),
+      "X-File-Source": encodeURIComponent(JSON.stringify(fileSource)),
       "Cache-Control": "private, no-store",
     },
   });
@@ -666,7 +697,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
 
     if (req.method === "GET" && action === "check") {
-      return await handleCheck(url.searchParams.get("url") ?? "");
+      return await handleCheck(supabase, url.searchParams.get("url") ?? "");
     }
 
     if (req.method === "POST" && action === "sources") {
