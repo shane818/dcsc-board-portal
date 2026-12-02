@@ -45,8 +45,7 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
         id, drive_file_id, filename, description, uploaded_by, created_at,
         uploader:profiles!uploaded_by(full_name)
       `)
-      .eq('meeting_id', meetingId)
-      .is('committee_id', null) // Board-meeting materials (no committee scope)
+      .eq('meeting_id', meetingId) // RLS hides restricted-committee materials from non-members
       .order('created_at', { ascending: false })
       .then(({ data, error }) => {
         if (error) setError(error.message)
