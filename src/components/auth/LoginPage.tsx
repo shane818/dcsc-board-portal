@@ -1,4 +1,5 @@
-import { signInWithGoogle } from '../../lib/auth'
+import { useState, type FormEvent } from 'react'
+import { signInWithGoogle, sendEmailCode, verifyEmailCode } from '../../lib/auth'
 import { useAuth } from '../../context/AuthContext'
 import { Navigate } from 'react-router-dom'
 import { org } from '../../config/org'
@@ -46,7 +47,7 @@ export default function LoginPage() {
           <div className="mb-6 text-center">
             <p className="text-sm font-medium text-gray-700">Sign in to continue</p>
             <p className="mt-1 text-xs text-gray-400">
-              Use your Google account associated with {org.name}
+              Use the email address your {org.shortName} invitation was sent to
             </p>
           </div>
 
@@ -75,12 +76,132 @@ export default function LoginPage() {
             Sign in with Google
           </button>
 
+          <div className="my-5 flex items-center gap-3">
+            <div className="h-px flex-1 bg-gray-200" />
+            <span className="text-xs text-gray-400">or</span>
+            <div className="h-px flex-1 bg-gray-200" />
+          </div>
+
+          <EmailCodeSignIn />
+
           <p className="mt-6 text-center text-xs text-gray-400">
             Access is restricted to authorized board members and staff.
             <br />Contact your board chair if you need access.
           </p>
         </div>
       </div>
+    </div>
+  )
+}
+
+/** Turns Supabase auth errors into something a board member can act on. */
+function friendlyAuthError(err: unknown): string {
+  const e = err as { message?: string; code?: string; status?: number }
+  const msg = e.message ?? ''
+  if (e.code === 'otp_disabled' || /signups? not allowed/i.test(msg)) {
+    return "We couldn't send a code to that address. Use the email your invitation was sent to, or ask your board chair to invite this address."
+  }
+  if (e.status === 429 || /rate limit|too many|seconds/i.test(msg)) {
+    return 'Too many attempts. Please wait a minute and try again.'
+  }
+  if (e.code === 'otp_expired' || /expired|invalid/i.test(msg)) {
+    return 'That code is incorrect or has expired. Check the latest email, or send a new code.'
+  }
+  return msg || 'Something went wrong. Please try again.'
+}
+
+function EmailCodeSignIn() {
+  const [step, setStep] = useState<'email' | 'code'>('email')
+  const [email, setEmail] = useState('')
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function handleSend(e: FormEvent) {
+    e.preventDefault()
+    if (!email.trim()) return
+    setBusy(true)
+    setError(null)
+    try {
+      await sendEmailCode(email)
+      setStep('code')
+    } catch (err) {
+      setError(friendlyAuthError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleVerify(e: FormEvent) {
+    e.preventDefault()
+    if (!code.trim()) return
+    setBusy(true)
+    setError(null)
+    try {
+      // On success AuthContext picks up the session and LoginPage redirects.
+      await verifyEmailCode(email, code)
+    } catch (err) {
+      setError(friendlyAuthError(err))
+      setBusy(false)
+    }
+  }
+
+  const inputClass =
+    'w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm shadow-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy'
+  const buttonClass =
+    'w-full rounded-lg bg-navy px-4 py-2.5 text-sm font-medium text-white hover:bg-navy-dark disabled:opacity-50'
+
+  return (
+    <div>
+      {step === 'email' ? (
+        <form onSubmit={handleSend} className="space-y-3">
+          <label className="block text-xs font-medium text-gray-600" htmlFor="login-email">
+            No Google account? Get a sign-in code by email
+          </label>
+          <input
+            id="login-email"
+            type="email"
+            autoComplete="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="you@example.com"
+            className={inputClass}
+          />
+          <button type="submit" disabled={busy} className={buttonClass}>
+            {busy ? 'Sending…' : 'Email me a code'}
+          </button>
+        </form>
+      ) : (
+        <form onSubmit={handleVerify} className="space-y-3">
+          <p className="text-xs text-gray-600">
+            We sent a code to <span className="font-medium text-gray-900">{email}</span>. It may take a minute to arrive — check spam too.
+          </p>
+          <input
+            type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            required
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            placeholder="6-digit code"
+            className={`${inputClass} text-center text-lg tracking-[0.4em]`}
+            autoFocus
+          />
+          <button type="submit" disabled={busy} className={buttonClass}>
+            {busy ? 'Signing in…' : 'Sign in'}
+          </button>
+          <div className="flex justify-between text-xs">
+            <button type="button" onClick={() => { setStep('email'); setCode(''); setError(null) }} className="text-gray-500 hover:text-gray-700">
+              Use a different email
+            </button>
+            <button type="button" disabled={busy} onClick={(e) => handleSend(e as unknown as FormEvent)} className="text-navy hover:underline disabled:opacity-50">
+              Send a new code
+            </button>
+          </div>
+        </form>
+      )}
+      {error && <p className="mt-3 text-xs text-red-600">{error}</p>}
     </div>
   )
 }
