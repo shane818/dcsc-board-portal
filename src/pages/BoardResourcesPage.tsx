@@ -32,6 +32,8 @@ export default function BoardResourcesPage() {
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [driveUrl, setDriveUrl] = useState('')
+  // Last title filled in from Drive — replaced if the link changes, unless the user typed their own
+  const [autoTitle, setAutoTitle] = useState('')
   const [category, setCategory] = useState('General')
   const [parentId, setParentId] = useState<string | null>(null)
   const [actionTag, setActionTag] = useState<ResourceActionTag | ''>('')
@@ -331,7 +333,10 @@ export default function BoardResourcesPage() {
               id="resource-link"
               value={driveUrl}
               onChange={setDriveUrl}
-              onNameDetected={(name) => setTitle((cur) => cur || name)}
+              onNameDetected={(name) => {
+                setTitle((cur) => (!cur || cur === autoTitle ? name : cur))
+                setAutoTitle(name)
+              }}
               autoFocus={!editingId}
             />
           )}

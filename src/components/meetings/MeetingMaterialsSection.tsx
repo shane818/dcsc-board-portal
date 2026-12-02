@@ -36,6 +36,8 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
   const [label, setLabel] = useState('')
   const [url, setUrl] = useState('')
   const [description, setDescription] = useState('')
+  // Last name filled in from Drive — replaced if the link changes, unless the user typed their own
+  const [autoName, setAutoName] = useState('')
   const [saving, setSaving] = useState(false)
   const [viewerFile, setViewerFile] = useState<{ id: string; url: string; title: string } | null>(null)
 
@@ -158,7 +160,10 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
             id="material-link"
             value={url}
             onChange={setUrl}
-            onNameDetected={(name) => setLabel((cur) => cur || name)}
+            onNameDetected={(name) => {
+              setLabel((cur) => (!cur || cur === autoName ? name : cur))
+              setAutoName(name)
+            }}
             autoFocus
           />
           <div>
