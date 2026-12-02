@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { parseDriveLink, driveLinkError, DRIVE_KIND_LABELS, type DriveLinkMode } from '../lib/driveLinks'
+import { parseDriveLink, driveLinkError, websiteHost, DRIVE_KIND_LABELS, type DriveLinkMode } from '../lib/driveLinks'
 import { checkDriveLink, getPortalEmail, type DriveCheckResult } from '../lib/drive'
 import DriveSourceLabel from './DriveSourceLabel'
 
@@ -81,7 +81,7 @@ export default function DriveLinkInput({
   return (
     <div>
       <label htmlFor={id} className="block text-sm font-medium text-gray-700">
-        {label ?? (mode === 'folder' ? 'Google Drive folder link' : 'Google Drive link')}
+        {label ?? (mode === 'folder' ? 'Google Drive folder link' : 'Google Drive link or website')}
         {optional && <span className="font-normal text-gray-400"> (optional)</span>}
       </label>
       <input
@@ -91,7 +91,11 @@ export default function DriveLinkInput({
         autoFocus={autoFocus}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder={`Paste the ${thing} link (in Drive: Share → Copy link)`}
+        placeholder={
+          mode === 'folder'
+            ? 'Paste the folder link (in Drive: Share → Copy link)'
+            : 'Paste a Google Drive link (Share → Copy link) or a website address'
+        }
         className={inputClass}
       />
 
@@ -107,7 +111,10 @@ export default function DriveLinkInput({
             link a single file if you can.
           </p>
         ) : parsed.kind === 'external' ? (
-          <p className="text-gray-500">This isn't a Google Drive link. It will open in a new tab.</p>
+          <p className="text-gray-600">
+            🌐 Website link ({websiteHost(value)}) — board members will open it in a new tab. Make sure the page is
+            public (no login needed), or other members won't be able to see it.
+          </p>
         ) : check.status === 'checking' ? (
           <p className="text-gray-500">Checking whether the portal can open it…</p>
         ) : check.status === 'done' && check.result.ok ? (
@@ -127,7 +134,11 @@ export default function DriveLinkInput({
           <p className="text-gray-500">Couldn't check access right now — you can still save.</p>
         ) : !value.trim() ? (
           <button type="button" onClick={() => setShowHelp((s) => !s)} className="font-medium text-navy hover:underline">
-            {showHelp ? 'Hide instructions' : `How do I add a ${thing} from Google Drive?`}
+            {showHelp
+              ? 'Hide instructions'
+              : mode === 'folder'
+                ? 'How do I add a folder from Google Drive?'
+                : 'How do I add a document from Google Drive or a website?'}
           </button>
         ) : null}
       </div>
@@ -165,6 +176,13 @@ export default function DriveLinkInput({
               : 'Tip: share a whole Drive folder with the portal once, and every file in it will work.'}{' '}
             You don't need to change "General access" — board members open documents through the portal.
           </p>
+          {mode === 'file' && !notShared && (
+            <p className="mt-2 border-t border-blue-200 pt-2 text-gray-700">
+              <b>Linking a website instead?</b> Copy the page's address from your browser's address bar (it starts with{' '}
+              <code>https://</code>) and paste it above. No sharing step is needed, but the page must be public — if it
+              needs your login, other board members won't be able to open it.
+            </p>
+          )}
           {notShared && (
             <button
               type="button"

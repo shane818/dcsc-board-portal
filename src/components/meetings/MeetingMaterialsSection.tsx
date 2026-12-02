@@ -3,6 +3,7 @@ import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import DriveViewer from '../DriveViewer'
 import DriveLinkInput from '../DriveLinkInput'
+import { isWebsiteLink, openSavedLink } from '../../lib/driveLinks'
 import { driveLinkError } from '../../lib/driveLinks'
 import DriveSourceLabel from '../DriveSourceLabel'
 import { useDriveSources, driveSourceKey } from '../../hooks/useDriveSources'
@@ -180,7 +181,7 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
               required
               value={label}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder="Filled in automatically when the portal can open the file"
+              placeholder={isWebsiteLink(url) ? 'e.g. Spring program overview' : 'Filled in automatically when the portal can open the file'}
               className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
             />
           </div>
@@ -229,21 +230,22 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
             <li key={m.id} className="flex items-start justify-between py-3">
               <div className="min-w-0 flex-1">
                 <button
-                  onClick={() => setViewerFile({ id: m.id, url: m.drive_file_id, title: m.filename })}
+                  onClick={() => openSavedLink(m.drive_file_id, () => setViewerFile({ id: m.id, url: m.drive_file_id, title: m.filename }))}
                   className="text-sm font-medium text-navy hover:text-navy-dark hover:underline text-left"
                 >
-                  📄 {m.filename}
+                  {isWebsiteLink(m.drive_file_id) ? '🌐' : '📄'} {m.filename}
                 </button>
                 {m.description && (
                   <p className="text-xs text-gray-500 mt-0.5">{m.description}</p>
                 )}
                 <p className="text-[10px] text-gray-400 mt-0.5">
                   Added by {m.uploader_name ?? 'Unknown'} · {formatRelative(m.created_at)}
-                  {driveSources[driveSourceKey('document_references', m.id)] && (
+                  {(driveSources[driveSourceKey('document_references', m.id)] || isWebsiteLink(m.drive_file_id)) && (
                     <>
                       {' · '}
                       <DriveSourceLabel
                         source={driveSources[driveSourceKey('document_references', m.id)]}
+                        url={m.drive_file_id}
                         className=""
                       />
                     </>

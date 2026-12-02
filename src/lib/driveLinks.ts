@@ -90,3 +90,26 @@ export function driveLinkError(value: string, mode: DriveLinkMode = 'file', opti
   if (mode === 'folder' && p.kind !== 'folder') return 'Paste a Google Drive folder link (it contains /folders/).'
   return null
 }
+
+/** True for a link to a public website (anything that isn't Google Drive/Docs). */
+export function isWebsiteLink(raw: string | null | undefined): boolean {
+  return !!raw && parseDriveLink(raw).kind === 'external'
+}
+
+/** "example.org" for a website link (without "www."). */
+export function websiteHost(raw: string): string {
+  try {
+    return new URL(raw.trim()).hostname.replace(/^www\./i, '')
+  } catch {
+    return raw
+  }
+}
+
+/**
+ * Open a saved link: websites go straight to a new tab (most sites refuse to be
+ * shown inside another site); Drive files open in the portal's viewer.
+ */
+export function openSavedLink(url: string, showInViewer: () => void): void {
+  if (isWebsiteLink(url)) window.open(url.trim(), '_blank', 'noopener,noreferrer')
+  else showInViewer()
+}

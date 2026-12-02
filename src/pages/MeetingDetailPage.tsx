@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import DriveViewer from '../components/DriveViewer'
 import DriveLinkInput from '../components/DriveLinkInput'
-import { driveLinkError } from '../lib/driveLinks'
+import { driveLinkError, isWebsiteLink, openSavedLink } from '../lib/driveLinks'
 import type { DriveSource } from '../lib/drive'
 import { useDriveLinkPrompt } from '../hooks/useDriveLinkPrompt'
 import DriveSourceLabel from '../components/DriveSourceLabel'
@@ -1190,7 +1190,7 @@ export default function MeetingDetailPage() {
             </div>
             <DriveLinkInput
               id="agenda-link"
-              label="Attach a document from Google Drive"
+              label="Attach a Google Drive document or website"
               optional
               value={agendaDriveFileUrl}
               onChange={setAgendaDriveFileUrl}
@@ -1282,19 +1282,24 @@ export default function MeetingDetailPage() {
                       {item.drive_file_url && (
                         <button
                           type="button"
-                          onClick={() => setViewerFile({ url: item.drive_file_url!, title: item.title, source: { source: 'agenda_items', id: item.id } })}
+                          onClick={() =>
+                            openSavedLink(item.drive_file_url!, () =>
+                              setViewerFile({ url: item.drive_file_url!, title: item.title, source: { source: 'agenda_items', id: item.id } })
+                            )
+                          }
                           className="inline-flex items-center gap-1 text-xs text-navy hover:text-navy-dark"
-                          title="View attached document"
+                          title={isWebsiteLink(item.drive_file_url) ? 'Open the linked website' : 'View attached document'}
                         >
                           <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                             <path strokeLinecap="round" strokeLinejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
                           </svg>
-                          File
+                          {isWebsiteLink(item.drive_file_url) ? 'Website' : 'File'}
                         </button>
                       )}
                       {item.drive_file_url && (
                         <DriveSourceLabel
                           source={driveSources[driveSourceKey('agenda_items', item.id)]}
+                          url={item.drive_file_url}
                           className="text-[11px] text-gray-400"
                           prefix="from"
                         />
@@ -1496,15 +1501,17 @@ export default function MeetingDetailPage() {
                     <button
                       type="button"
                       onClick={() =>
-                        setViewerFile({
-                          url: item.source!.drive_url!,
-                          title: item.source!.title,
-                          source: { source: 'board_resources', id: item.source_resource_id! },
-                        })
+                        openSavedLink(item.source!.drive_url!, () =>
+                          setViewerFile({
+                            url: item.source!.drive_url!,
+                            title: item.source!.title,
+                            source: { source: 'board_resources', id: item.source_resource_id! },
+                          })
+                        )
                       }
                       className="ml-2 text-xs text-navy hover:underline"
                     >
-                      📄 from board materials
+                      {isWebsiteLink(item.source.drive_url) ? '🌐' : '📄'} from board materials
                     </button>
                   )}
                   {item.due_date && (
@@ -1716,7 +1723,11 @@ export default function MeetingDetailPage() {
             </div>
             {minutes.drive_file_url && (
               <button
-                onClick={() => setViewerFile({ url: minutes.drive_file_url!, title: 'Meeting Minutes', source: { source: 'meeting_minutes', id: minutes.id } })}
+                onClick={() =>
+                  openSavedLink(minutes.drive_file_url!, () =>
+                    setViewerFile({ url: minutes.drive_file_url!, title: 'Meeting Minutes', source: { source: 'meeting_minutes', id: minutes.id } })
+                  )
+                }
                 className="text-sm font-medium text-navy hover:text-navy-dark"
               >
                 View minutes document &rarr;
@@ -1725,6 +1736,7 @@ export default function MeetingDetailPage() {
             {minutes.drive_file_url && (
               <DriveSourceLabel
                 source={driveSources[driveSourceKey('meeting_minutes', minutes.id)]}
+                url={minutes.drive_file_url}
                 className="block text-xs text-gray-400"
               />
             )}

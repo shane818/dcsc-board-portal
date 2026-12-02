@@ -5,7 +5,7 @@ import DriveViewer from '../components/DriveViewer'
 import DriveLinkInput from '../components/DriveLinkInput'
 import DriveSourceLabel from '../components/DriveSourceLabel'
 import { useDriveSources, driveSourceKey } from '../hooks/useDriveSources'
-import { driveLinkError } from '../lib/driveLinks'
+import { driveLinkError, isWebsiteLink, openSavedLink } from '../lib/driveLinks'
 import ActionItemForm from '../components/ActionItemForm'
 import type { BoardResource, ResourceActionTag } from '../types/database'
 
@@ -270,10 +270,10 @@ export default function BoardResourcesPage() {
                 {toVote.map((r) => (
                   <li key={r.id}>
                     <button
-                      onClick={() => r.drive_url && setViewerFile({ id: r.id, url: r.drive_url, title: r.title })}
+                      onClick={() => r.drive_url && openSavedLink(r.drive_url, () => setViewerFile({ id: r.id, url: r.drive_url!, title: r.title }))}
                       className="text-sm text-purple-900 hover:underline"
                     >
-                      📄 {r.title}
+                      {isWebsiteLink(r.drive_url) ? '🌐' : '📄'} {r.title}
                     </button>
                   </li>
                 ))}
@@ -354,7 +354,13 @@ export default function BoardResourcesPage() {
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder={formMode === 'folder' ? 'e.g. Meeting Templates' : 'Filled in automatically when the portal can open the file'}
+              placeholder={
+                formMode === 'folder'
+                  ? 'e.g. Meeting Templates'
+                  : isWebsiteLink(driveUrl)
+                    ? 'e.g. Committee recruitment site'
+                    : 'Filled in automatically when the portal can open the file'
+              }
               className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
             />
           </div>
@@ -509,10 +515,15 @@ export default function BoardResourcesPage() {
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <button
-                            onClick={() => resource.drive_url && setViewerFile({ id: resource.id, url: resource.drive_url, title: resource.title })}
+                            onClick={() =>
+                              resource.drive_url &&
+                              openSavedLink(resource.drive_url, () =>
+                                setViewerFile({ id: resource.id, url: resource.drive_url!, title: resource.title })
+                              )
+                            }
                             className="flex items-center gap-2 text-sm font-medium text-navy hover:text-navy-dark hover:underline text-left"
                           >
-                            <span className="text-base">&#128196;</span>
+                            <span className="text-base">{isWebsiteLink(resource.drive_url) ? '🌐' : '📄'}</span>
                             {resource.title}
                           </button>
                           {resource.action_tag && (
@@ -526,6 +537,7 @@ export default function BoardResourcesPage() {
                         )}
                         <DriveSourceLabel
                           source={driveSources[driveSourceKey('board_resources', resource.id)]}
+                          url={resource.drive_url}
                           className="block text-[11px] text-gray-400 mt-0.5 ml-7"
                         />
                       </div>
