@@ -12,6 +12,7 @@ import AttendanceSection from '../components/meetings/AttendanceSection'
 import PendingMinutesSection from '../components/meetings/PendingMinutesSection'
 import MeetingMaterialsSection from '../components/meetings/MeetingMaterialsSection'
 import VotePanel from '../components/meetings/VotePanel'
+import AgendaPresentation from '../components/meetings/AgendaPresentation'
 import { useCommittees } from '../hooks/useCommittees'
 import { useMeeting } from '../hooks/useMeeting'
 import { useAgendaItems } from '../hooks/useAgendaItems'
@@ -1372,6 +1373,9 @@ export default function MeetingDetailPage() {
           </ul>
         )}
       </div>
+
+      {/* Read-only agenda to screen-share during the meeting */}
+      {meeting && <AgendaPresentation meeting={meeting} items={agendaItems} onRefresh={refetchAgenda} />}
 
       {/* Action Items */}
       <div className="rounded-xl border border-gray-200 bg-white p-6">
