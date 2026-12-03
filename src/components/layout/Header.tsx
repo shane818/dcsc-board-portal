@@ -1,6 +1,8 @@
 import { useAuth } from '../../context/AuthContext'
 import { signOut } from '../../lib/auth'
+import { useEffect, useState } from 'react'
 import GlobalSearch from './GlobalSearch'
+import { isNightNow, setThemePref, THEME_EVENT } from '../../lib/theme'
 
 interface HeaderProps {
   onMenuClick: () => void
@@ -35,8 +37,10 @@ export default function Header({ onMenuClick }: HeaderProps) {
         <GlobalSearch />
       </div>
 
-      {/* Right side: profile + sign out */}
+      {/* Right side: day/night, profile, sign out */}
       <div className="flex items-center gap-3 ml-auto sm:ml-0">
+        <NightModeToggle />
+
         <div className="hidden sm:block text-right">
           <p className="text-sm font-medium text-gray-900">{profile?.full_name}</p>
           <p className="text-xs text-gray-500 capitalize">
@@ -65,5 +69,38 @@ export default function Header({ onMenuClick }: HeaderProps) {
         </button>
       </div>
     </header>
+  )
+}
+
+/** One click switches between the day and night look; remembered on this device. */
+function NightModeToggle() {
+  const [night, setNight] = useState(isNightNow)
+  useEffect(() => {
+    const sync = () => setNight(isNightNow())
+    window.addEventListener(THEME_EVENT, sync)
+    return () => window.removeEventListener(THEME_EVENT, sync)
+  }, [])
+  const label = night ? 'Switch to day mode' : 'Switch to night mode'
+  return (
+    <button
+      type="button"
+      onClick={() => setThemePref(night ? 'light' : 'dark')}
+      aria-label={label}
+      title={label}
+      className="rounded-lg p-2 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900"
+    >
+      {night ? (
+        // Sun: tap for day
+        <svg className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="4" />
+          <path strokeLinecap="round" d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+        </svg>
+      ) : (
+        // Moon: tap for night
+        <svg className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24" aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z" />
+        </svg>
+      )}
+    </button>
   )
 }

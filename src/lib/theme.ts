@@ -20,6 +20,14 @@ export function getThemePref(): ThemePref {
 export function applyTheme(pref: ThemePref = getThemePref()): void {
   const dark = pref === 'dark' || (pref === 'auto' && media().matches)
   document.documentElement.classList.toggle('dark', dark)
+  window.dispatchEvent(new Event(THEME_EVENT))
+}
+
+/** Fired on window whenever the look changes. */
+export const THEME_EVENT = 'portal-theme-change'
+
+export function isNightNow(): boolean {
+  return document.documentElement.classList.contains('dark')
 }
 
 export function setThemePref(pref: ThemePref): void {

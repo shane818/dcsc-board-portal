@@ -1,9 +1,7 @@
-import { useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 import { org } from '../../config/org'
 import { useConversations } from '../../hooks/useConversations'
-import { getThemePref, setThemePref, type ThemePref } from '../../lib/theme'
 
 const navItems = [
   { to: '/', label: 'Dashboard', icon: '🏠' },
@@ -107,40 +105,9 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
 
       {/* Footer */}
       <div className="border-t border-navy-dark px-5 py-3">
-        <ThemeToggle />
-        <p className="mt-3 text-[10px] text-white/30">Est. {org.founded} · {org.location}</p>
+        <p className="text-[10px] text-white/30">Est. {org.founded} · {org.location}</p>
       </div>
     </aside>
   )
 }
 
-const THEME_OPTIONS: { value: ThemePref; label: string; title: string }[] = [
-  { value: 'light', label: 'Day', title: 'Always use the day look' },
-  { value: 'dark', label: 'Night', title: 'Always use the night look' },
-  { value: 'auto', label: 'Auto', title: "Follow this device's light/dark setting" },
-]
-
-function ThemeToggle() {
-  const [pref, setPref] = useState<ThemePref>(getThemePref)
-  return (
-    <div role="group" aria-label="Appearance" className="flex rounded-lg bg-black/20 p-0.5">
-      {THEME_OPTIONS.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          title={o.title}
-          aria-pressed={pref === o.value}
-          onClick={() => {
-            setThemePref(o.value)
-            setPref(o.value)
-          }}
-          className={`flex-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
-            pref === o.value ? 'bg-white/15 text-white' : 'text-white/60 hover:text-white'
-          }`}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  )
-}
