@@ -38,7 +38,11 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
           <img
             src={org.logoPath}
             alt={org.name}
-            className="h-12 w-12 shrink-0 object-contain drop-shadow-sm"
+            className={
+              org.logoOnLight
+                ? 'logo-plate logo-plate-sm h-6 w-auto shrink-0 object-contain'
+                : 'h-12 w-12 shrink-0 object-contain drop-shadow-sm'
+            }
           />
           <div className="min-w-0">
             <h1 className="text-sm font-bold text-white leading-tight">{org.shortName} Board</h1>

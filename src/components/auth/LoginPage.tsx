@@ -28,7 +28,11 @@ export default function LoginPage() {
             <img
               src={org.logoPath}
               alt={org.name}
-              className="mx-auto h-24 w-24 object-contain drop-shadow-lg"
+              className={
+                org.logoOnLight
+                  ? 'logo-plate mx-auto h-20 w-auto object-contain shadow-lg'
+                  : 'mx-auto h-24 w-24 object-contain drop-shadow-lg'
+              }
             />
           </div>
           <h1 className="text-3xl font-bold text-white">{org.shortName} Board Portal</h1>

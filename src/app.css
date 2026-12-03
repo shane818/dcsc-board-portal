@@ -216,6 +216,16 @@ html.dark body { background-color: #0E0F1E; color: #ECEDF7; }
   :where(html.dark) .app-sidebar { background-color: #12132A; border-color: #23254A; }
 }
 
+/* White backing for logos with dark lettering (org.logoOnLight). content-box keeps the logo its size. */
+.logo-plate,
+html.dark .logo-plate-night {
+  box-sizing: content-box;
+  background-color: #fff;
+  border-radius: 0.625rem;
+  padding: 0.375rem 0.625rem;
+}
+.logo-plate.logo-plate-sm { border-radius: 0.5rem; padding: 0.25rem 0.375rem; }
+
 html.dark .notes-content h2,
 html.dark .notes-content a { color: #B7BAFF; }
 html.dark .notes-content h3 { color: #DDDEEE; }

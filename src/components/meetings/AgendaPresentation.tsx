@@ -212,7 +212,11 @@ export default function AgendaPresentation({ meeting, items, onRefresh }: Props)
     <div className={large ? 'mx-auto max-w-5xl px-10 py-12' : 'px-6 py-8 sm:px-10'}>
       {/* Header */}
       <div className="text-center">
-        <img src={org.logoPath} alt="" className={`mx-auto ${large ? 'h-20' : 'h-14'}`} />
+        <img
+          src={org.logoPath}
+          alt=""
+          className={`mx-auto ${large ? 'h-20' : 'h-14'} ${org.logoOnLight ? 'logo-plate-night' : ''}`}
+        />
         <p className={`mt-3 font-semibold uppercase tracking-wider text-gray-500 ${large ? 'text-base' : 'text-xs'}`}>
           {org.name} · {committeeName}
         </p>
