@@ -286,6 +286,45 @@ async function getPortalFileMeta(fileId: string): Promise<PortalFileMeta | null>
   return await res.json();
 }
 
+/** Children of a folder the portal can read (works for shared drives too). */
+async function listPortalFolder(folderId: string): Promise<{ id: string; name: string; mimeType: string; size?: string; modifiedTime?: string }[]> {
+  const token = await getGoogleAccessToken();
+  const query = encodeURIComponent(`'${folderId}' in parents and trashed = false`);
+  const fields = encodeURIComponent("nextPageToken,files(id,name,mimeType,size,modifiedTime)");
+  const out: { id: string; name: string; mimeType: string; size?: string; modifiedTime?: string }[] = [];
+  let pageToken = "";
+  do {
+    const res = await fetchWithTimeout(
+      `https://www.googleapis.com/drive/v3/files?q=${query}&fields=${fields}&orderBy=folder,name_natural&pageSize=200` +
+        `&supportsAllDrives=true&includeItemsFromAllDrives=true${pageToken ? `&pageToken=${pageToken}` : ""}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    if (!res.ok) throw new Error(`Drive API list failed: ${await res.text()}`);
+    const data = await res.json();
+    out.push(...(data.files ?? []));
+    pageToken = data.nextPageToken ?? "";
+  } while (pageToken && out.length < 1000);
+  return out;
+}
+
+/** True when the item sits somewhere inside rootId (checks up to 8 levels of parents). */
+async function isInsideFolder(meta: PortalFileMeta, rootId: string): Promise<boolean> {
+  let level = meta.parents ?? [];
+  const seen = new Set<string>();
+  for (let depth = 0; depth < 8 && level.length; depth++) {
+    if (level.includes(rootId)) return true;
+    const next: string[] = [];
+    for (const id of level) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const m = await getPortalFileMeta(id);
+      if (m?.parents) next.push(...m.parents);
+    }
+    level = next;
+  }
+  return false;
+}
+
 /**
  * Google often reports only an account's short name (e.g. "jdoe"). When the
  * owner is on the board roster, use their portal name instead. Uses the
@@ -562,6 +601,55 @@ async function handleSources(
   return jsonResponse({ sources: result });
 }
 
+/**
+ * Files inside a Drive folder that's saved as a link (a meeting material or
+ * board resource). The row is read with the caller's JWT, so RLS decides who
+ * may browse it. `sub` opens a subfolder, which must sit inside that folder.
+ */
+async function handleFolder(
+  supabase: ReturnType<typeof createClient>,
+  params: URLSearchParams
+): Promise<Response> {
+  const source = params.get("source") ?? "";
+  const rowId = params.get("id") ?? "";
+  if (!CONTENT_SOURCES[source] || !rowId) return errorResponse("Unknown source or missing id");
+  const link = await linkForRow(supabase, source, rowId);
+  if (!link) return errorResponse("Not found, or you do not have access", 403);
+  const parsed = parseDriveLink(link);
+  if (parsed.kind !== "folder") return jsonResponse({ error: "Not a Drive folder", reason: parsed.kind }, 422);
+  const rootId = parsed.id!;
+
+  const rootMeta = await getPortalFileMeta(rootId);
+  if (!rootMeta) return jsonResponse({ error: "The portal cannot open this folder", reason: "not_shared" }, 404);
+
+  let current = rootMeta;
+  const sub = params.get("sub");
+  if (sub && sub !== rootId) {
+    if (!DRIVE_ID.test(sub)) return errorResponse("Invalid subfolder");
+    const subMeta = await getPortalFileMeta(sub);
+    if (!subMeta || classify(subMeta.mimeType) !== "folder" || !(await isInsideFolder(subMeta, rootId))) {
+      return errorResponse("That folder is not inside this link", 403);
+    }
+    current = subMeta;
+  }
+
+  const children = await listPortalFolder(current.id);
+  const source_ = await describeSource(rootMeta);
+  await withRosterNames(supabase, [source_]);
+  return jsonResponse({
+    root: { id: rootMeta.id, name: rootMeta.name },
+    folder: { id: current.id, name: current.name },
+    items: children.map((f) => ({
+      id: f.id,
+      name: f.name,
+      kind: classify(f.mimeType),
+      size: f.size ? Number(f.size) : null,
+      modifiedTime: f.modifiedTime ?? null,
+    })),
+    source: source_,
+  });
+}
+
 // Which saved link a viewer may stream. The row is read with the CALLER's JWT,
 // so existing RLS decides visibility; raw file IDs are never accepted here.
 const CONTENT_SOURCES: Record<string, { table: string; column: string }> = {
@@ -579,6 +667,7 @@ async function handleContent(
   const source = params.get("source") ?? "";
   let fileId: string | null = null;
   let committeeFolderId: string | null = null;
+  let linkedFolderId: string | null = null;
 
   if (source === "committee") {
     // Files listed from a committee's Drive folder (Documents / Committees pages)
@@ -597,14 +686,25 @@ async function handleContent(
     const link = row ? (row as Record<string, string | null>)[src.column] : null;
     if (!link) return errorResponse("Not found, or you do not have access", 403);
     const parsed = parseDriveLink(link);
-    if (parsed.kind !== "file") return jsonResponse({ error: "Not a Drive file", reason: parsed.kind }, 422);
-    fileId = parsed.id!;
+    const inFolder = params.get("file_id");
+    if (inFolder && parsed.kind === "folder") {
+      // A file inside a linked folder: must really be inside it (checked below)
+      if (!DRIVE_ID.test(inFolder)) return errorResponse("Invalid file_id");
+      fileId = inFolder;
+      linkedFolderId = parsed.id!;
+    } else {
+      if (parsed.kind !== "file") return jsonResponse({ error: "Not a Drive file", reason: parsed.kind }, 422);
+      fileId = parsed.id!;
+    }
   }
 
   const meta = await getPortalFileMeta(fileId);
   if (!meta) return jsonResponse({ error: "The portal cannot open this file", reason: "not_shared" }, 404);
   if (committeeFolderId && !(meta.parents ?? []).includes(committeeFolderId)) {
     return errorResponse("File is not in this committee's folder", 403);
+  }
+  if (linkedFolderId && !(await isInsideFolder(meta, linkedFolderId))) {
+    return errorResponse("File is not inside the linked folder", 403);
   }
 
   const kind = classify(meta.mimeType);
@@ -718,6 +818,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return await handleSources(supabase, await req.json());
     }
 
+    if (req.method === "GET" && action === "folder") {
+      return await handleFolder(supabase, url.searchParams);
+    }
+
     if (req.method === "GET" && action === "content") {
       return await handleContent(supabase, userId, url.searchParams);
     }
@@ -727,7 +831,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return await handleRegister(supabase, userId, body);
     }
 
-    return errorResponse("Unknown action. Use: list, url, check, content, portal-email or register", 404);
+    return errorResponse("Unknown action. Use: list, url, check, content, folder, portal-email or register", 404);
   } catch (e) {
     return errorResponse(`Internal error: ${(e as Error).message}`, 500);
   }

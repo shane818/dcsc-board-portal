@@ -3,9 +3,11 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import DriveViewer from '../components/DriveViewer'
 import DriveLinkInput from '../components/DriveLinkInput'
+import BulkLinksForm, { type BulkLinkEntry } from '../components/BulkLinksForm'
 import DriveSourceLabel from '../components/DriveSourceLabel'
 import { useDriveSources, driveSourceKey } from '../hooks/useDriveSources'
-import { driveLinkError, isWebsiteLink, openSavedLink } from '../lib/driveLinks'
+import { driveLinkError, isWebsiteLink, openSavedLink, parseDriveLink } from '../lib/driveLinks'
+import LinkedFolderBrowser from '../components/LinkedFolderBrowser'
 import ActionItemForm from '../components/ActionItemForm'
 import type { BoardResource, ResourceActionTag } from '../types/database'
 
@@ -41,7 +43,18 @@ export default function BoardResourcesPage() {
   const [actionTag, setActionTag] = useState<ResourceActionTag | ''>('')
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  // Several links pasted at once (new documents only)
+  const [bulkLinks, setBulkLinks] = useState<string[] | null>(null)
   const [viewerFile, setViewerFile] = useState<{ id: string; url: string; title: string } | null>(null)
+  // Linked Google Drive folders whose file list is open
+  const [openDriveFolders, setOpenDriveFolders] = useState<Set<string>>(new Set())
+  const toggleDriveFolder = (id: string) =>
+    setOpenDriveFolders((cur) => {
+      const next = new Set(cur)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
   // Whose Google Drive each document comes from
   const driveSources = useDriveSources(
     resources.filter((r) => !r.is_folder && r.drive_url).map((r) => ({ source: 'board_resources' as const, id: r.id }))
@@ -133,8 +146,28 @@ export default function BoardResourcesPage() {
     setCategory('General')
     setParentId(currentFolderId)
     setActionTag('')
+    setBulkLinks(null)
     setShowForm(false)
     setFormError(null)
+  }
+
+  async function handleBulkAdd(entries: BulkLinkEntry[]): Promise<string | null> {
+    const { error } = await supabase.from('board_resources').insert(
+      entries.map((e) => ({
+        title: e.name,
+        description: null,
+        drive_url: e.url,
+        category: category.trim(),
+        is_folder: false,
+        parent_id: parentId,
+        action_tag: null,
+        created_by: profile?.id,
+      }))
+    )
+    if (error) return error.message
+    resetForm()
+    refetch()
+    return null
   }
 
   function openAddForm(mode: FormMode) {
@@ -146,6 +179,7 @@ export default function BoardResourcesPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    if (bulkLinks) return // the pasted-links list saves itself
     if (formMode === 'document') {
       const linkErr = driveLinkError(driveUrl)
       if (linkErr) { setFormError(linkErr); return }
@@ -326,7 +360,9 @@ export default function BoardResourcesPage() {
           <h3 className="text-sm font-semibold text-gray-900">
             {editingId
               ? `Edit ${formMode === 'folder' ? 'Folder' : 'Document'}`
-              : `Add ${formMode === 'folder' ? 'Folder' : 'Document'}`}
+              : bulkLinks
+                ? 'Add Documents'
+                : `Add ${formMode === 'folder' ? 'Folder' : 'Document'}`}
           </h3>
 
           {formError && (
@@ -334,7 +370,7 @@ export default function BoardResourcesPage() {
           )}
 
           {/* Drive link first — the title fills in from the file's name */}
-          {formMode === 'document' && (
+          {formMode === 'document' && !bulkLinks && (
             <DriveLinkInput
               id="resource-link"
               value={driveUrl}
@@ -343,10 +379,13 @@ export default function BoardResourcesPage() {
                 setTitle((cur) => (!cur || cur === autoTitle ? name : cur))
                 setAutoTitle(name)
               }}
+              allowFolders
+              onMultiplePaste={editingId ? undefined : setBulkLinks}
               autoFocus={!editingId}
             />
           )}
 
+          {!bulkLinks && (<>
           <div>
             <label className="block text-sm font-medium text-gray-700">Title</label>
             <input
@@ -375,6 +414,7 @@ export default function BoardResourcesPage() {
               className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
             />
           </div>
+          </>)}
 
           <div>
             <label className="block text-sm font-medium text-gray-700">Category</label>
@@ -390,7 +430,7 @@ export default function BoardResourcesPage() {
           </div>
 
           {/* Action tag (documents only) */}
-          {formMode === 'document' && (
+          {formMode === 'document' && !bulkLinks && (
             <div>
               <label className="block text-sm font-medium text-gray-700">Action tag</label>
               <select
@@ -424,6 +464,15 @@ export default function BoardResourcesPage() {
             </select>
           </div>
 
+          {bulkLinks ? (
+            <BulkLinksForm
+              links={bulkLinks}
+              allowFolders
+              saveLabel="Add"
+              onSave={handleBulkAdd}
+              onCancel={resetForm}
+            />
+          ) : (
           <div className="flex gap-2">
             <button
               type="submit"
@@ -440,6 +489,7 @@ export default function BoardResourcesPage() {
               Cancel
             </button>
           </div>
+          )}
         </form>
       )}
 
@@ -511,21 +561,35 @@ export default function BoardResourcesPage() {
 
                   {/* Documents */}
                   {documents.map((resource) => (
-                    <div key={resource.id} className="flex items-center justify-between px-6 py-4">
+                    <div key={resource.id} className="flex items-start justify-between px-6 py-4">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            onClick={() =>
-                              resource.drive_url &&
-                              openSavedLink(resource.drive_url, () =>
-                                setViewerFile({ id: resource.id, url: resource.drive_url!, title: resource.title })
-                              )
-                            }
-                            className="flex items-center gap-2 text-sm font-medium text-navy hover:text-navy-dark hover:underline text-left"
-                          >
-                            <span className="text-base">{isWebsiteLink(resource.drive_url) ? '🌐' : '📄'}</span>
-                            {resource.title}
-                          </button>
+                          {resource.drive_url && parseDriveLink(resource.drive_url).kind === 'folder' ? (
+                            <button
+                              onClick={() => toggleDriveFolder(resource.id)}
+                              aria-expanded={openDriveFolders.has(resource.id)}
+                              className="flex items-center gap-2 text-sm font-medium text-navy hover:text-navy-dark hover:underline text-left"
+                            >
+                              <span className="text-base">&#128193;</span>
+                              {resource.title}
+                              <span className="text-xs font-normal text-gray-500">
+                                {openDriveFolders.has(resource.id) ? '▾ Hide files' : '▸ Show files'}
+                              </span>
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() =>
+                                resource.drive_url &&
+                                openSavedLink(resource.drive_url, () =>
+                                  setViewerFile({ id: resource.id, url: resource.drive_url!, title: resource.title })
+                                )
+                              }
+                              className="flex items-center gap-2 text-sm font-medium text-navy hover:text-navy-dark hover:underline text-left"
+                            >
+                              <span className="text-base">{isWebsiteLink(resource.drive_url) ? '🌐' : '📄'}</span>
+                              {resource.title}
+                            </button>
+                          )}
                           {resource.action_tag && (
                             <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${TAG_META[resource.action_tag].cls}`}>
                               {TAG_META[resource.action_tag].label}
@@ -540,6 +604,11 @@ export default function BoardResourcesPage() {
                           url={resource.drive_url}
                           className="block text-[11px] text-gray-400 mt-0.5 ml-7"
                         />
+                        {resource.drive_url && openDriveFolders.has(resource.id) && (
+                          <div className="ml-7">
+                            <LinkedFolderBrowser source="board_resources" id={resource.id} folderUrl={resource.drive_url} />
+                          </div>
+                        )}
                       </div>
 
                       {isOfficer && (

@@ -95,8 +95,10 @@ export async function checkDriveLink(url: string): Promise<DriveCheckResult> {
 }
 
 /** Where a saved document link lives, so the portal can stream it for the viewer. */
+export type SavedLinkTable = 'board_resources' | 'document_references' | 'agenda_items' | 'meeting_minutes'
+
 export type DriveSource =
-  | { source: 'board_resources' | 'document_references' | 'agenda_items' | 'meeting_minutes'; id: string }
+  | { source: SavedLinkTable; id: string; /** a file inside the saved folder link */ fileId?: string }
   | { source: 'committee'; committeeId: string; fileId: string }
 
 export interface DriveContent {
@@ -115,7 +117,7 @@ export async function fetchDriveContent(src: DriveSource): Promise<DriveContent>
   const qs =
     src.source === 'committee'
       ? `source=committee&committee_id=${src.committeeId}&file_id=${encodeURIComponent(src.fileId)}`
-      : `source=${src.source}&id=${src.id}`
+      : `source=${src.source}&id=${src.id}${src.fileId ? `&file_id=${encodeURIComponent(src.fileId)}` : ''}`
   const res = await fetch(`${FUNCTIONS_BASE}?action=content&${qs}`, {
     headers: { Authorization: `Bearer ${t}` },
   })
@@ -158,4 +160,41 @@ export async function fetchDriveSources(items: SavedDriveLink[]): Promise<Record
     body: JSON.stringify({ items }),
   })
   return res.sources
+}
+
+// ---- Browsing a saved folder link ----
+
+export interface LinkedFolderItem {
+  id: string
+  name: string
+  /** doc | sheet | slides | drawing | pdf | image | html | office | folder | other */
+  kind: string
+  size: number | null
+  modifiedTime: string | null
+}
+
+export interface LinkedFolderListing {
+  root: { id: string; name: string }
+  folder: { id: string; name: string }
+  items: LinkedFolderItem[]
+  source: DriveFileSource | null
+}
+
+/**
+ * Files in a Drive folder saved as a link (meeting material or board resource).
+ * Throws an Error with `reason` ('not_shared', 'forbidden', ...) when it can't.
+ */
+export async function listLinkedFolder(source: SavedLinkTable, id: string, sub?: string): Promise<LinkedFolderListing> {
+  const t = await currentToken()
+  const res = await fetch(
+    `${FUNCTIONS_BASE}?action=folder&source=${source}&id=${id}${sub ? `&sub=${encodeURIComponent(sub)}` : ''}`,
+    { headers: { Authorization: `Bearer ${t}` } }
+  )
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    const err = new Error(body.error ?? `Request failed with status ${res.status}`) as Error & { reason?: string }
+    err.reason = body.reason ?? (res.status === 403 ? 'forbidden' : 'error')
+    throw err
+  }
+  return body as LinkedFolderListing
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { parseDriveLink, driveLinkError, websiteHost, DRIVE_KIND_LABELS, type DriveLinkMode } from '../lib/driveLinks'
+import { parseDriveLink, driveLinkError, websiteHost, extractLinks, DRIVE_KIND_LABELS, type DriveLinkMode } from '../lib/driveLinks'
 import { checkDriveLink, getPortalEmail, type DriveCheckResult } from '../lib/drive'
 import DriveSourceLabel from './DriveSourceLabel'
 
@@ -13,6 +13,10 @@ interface Props {
   label?: string
   id?: string
   autoFocus?: boolean
+  /** Folder links are welcome here: the portal lists the files inside them. */
+  allowFolders?: boolean
+  /** Called instead of filling the field when several links are pasted at once. */
+  onMultiplePaste?: (links: string[]) => void
 }
 
 type CheckState =
@@ -34,6 +38,8 @@ export default function DriveLinkInput({
   label,
   id = 'drive-link',
   autoFocus,
+  allowFolders = false,
+  onMultiplePaste,
 }: Props) {
   const [showHelp, setShowHelp] = useState(false)
   // Keyed by the link it belongs to, so a stale result never shows for a new link.
@@ -65,7 +71,7 @@ export default function DriveLinkInput({
         .then((result) => {
           if (cancelled) return
           setCheckFor({ link, state: { status: 'done', result } })
-          if (result.ok && result.kind !== 'folder') nameCb.current?.(result.name)
+          if (result.ok && (result.kind !== 'folder' || allowFolders)) nameCb.current?.(result.name)
         })
         .catch(() => !cancelled && setCheckFor({ link, state: { status: 'error' } }))
     }, 500)
@@ -73,7 +79,7 @@ export default function DriveLinkInput({
       cancelled = true
       window.clearTimeout(t)
     }
-  }, [link, checkable, recheck])
+  }, [link, checkable, recheck, allowFolders])
 
   const notShared = check.status === 'done' && !check.result.ok && check.result.reason === 'not_shared'
   const error = value.trim() ? driveLinkError(value, mode, optional) : null
@@ -91,6 +97,14 @@ export default function DriveLinkInput({
         autoFocus={autoFocus}
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        onPaste={(e) => {
+          if (!onMultiplePaste) return
+          const links = extractLinks(e.clipboardData.getData('text'))
+          if (links.length > 1) {
+            e.preventDefault()
+            onMultiplePaste(links)
+          }
+        }}
         placeholder={
           mode === 'folder'
             ? 'Paste the folder link (in Drive: Share → Copy link)'
@@ -105,7 +119,7 @@ export default function DriveLinkInput({
           <p className="text-red-600">
             {error} In Google Drive, open the {thing}, click <b>Share</b>, then <b>Copy link</b>.
           </p>
-        ) : mode === 'file' && parsed.kind === 'folder' ? (
+        ) : mode === 'file' && parsed.kind === 'folder' && !allowFolders ? (
           <p className="text-amber-700">
             This is a folder link. Board members can open it in Google Drive, but it can't be shown inside the portal —
             link a single file if you can.
@@ -121,8 +135,10 @@ export default function DriveLinkInput({
           <p className="text-green-700">
             ✓ The portal can open this {check.result.kind === 'folder' ? 'folder' : 'file'}:{' '}
             <span className="font-medium">{check.result.name}</span>
-            {check.result.kind !== 'folder' && <> ({DRIVE_KIND_LABELS[check.result.kind] ?? 'File'})</>}. Board members
-            will be able to view it here.
+            {check.result.kind !== 'folder' && <> ({DRIVE_KIND_LABELS[check.result.kind] ?? 'File'})</>}.{' '}
+            {check.result.kind === 'folder' && mode === 'file'
+              ? 'Board members will see the files inside it listed here, including ones added later.'
+              : 'Board members will be able to view it here.'}
             {check.result.source && (
               <>
                 <br />
@@ -141,6 +157,12 @@ export default function DriveLinkInput({
                 : 'How do I add a document from Google Drive or a website?'}
           </button>
         ) : null}
+        {!value.trim() && onMultiplePaste && (
+          <p className="mt-1 text-gray-500">
+            Adding several? Paste all the links at once, one per line.
+            {allowFolders && ' You can also link a whole Drive folder; its files are listed for the board.'}
+          </p>
+        )}
       </div>
 
       {/* Sharing instructions: on request, or automatically when the portal can't open the link */}
@@ -224,3 +246,4 @@ function CopyBox({ text }: { text: string }) {
     </span>
   )
 }
+

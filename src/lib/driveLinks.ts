@@ -114,3 +114,9 @@ export function openSavedLink(url: string, showInViewer: () => void): void {
   if (isWebsiteLink(url)) window.open(url.trim(), '_blank', 'noopener,noreferrer')
   else showInViewer()
 }
+
+/** Every web link in a block of pasted text (one per line, or separated by spaces/commas). */
+export function extractLinks(text: string): string[] {
+  const found = text.match(/https?:\/\/[^\s,<>"']+/gi) ?? []
+  return [...new Set(found.map((l) => l.replace(/[).;]+$/, '')))]
+}

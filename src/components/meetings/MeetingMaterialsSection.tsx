@@ -3,7 +3,9 @@ import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import DriveViewer from '../DriveViewer'
 import DriveLinkInput from '../DriveLinkInput'
-import { isWebsiteLink, openSavedLink } from '../../lib/driveLinks'
+import BulkLinksForm, { type BulkLinkEntry } from '../BulkLinksForm'
+import { isWebsiteLink, openSavedLink, parseDriveLink } from '../../lib/driveLinks'
+import LinkedFolderBrowser from '../LinkedFolderBrowser'
 import { driveLinkError } from '../../lib/driveLinks'
 import DriveSourceLabel from '../DriveSourceLabel'
 import { useDriveSources, driveSourceKey } from '../../hooks/useDriveSources'
@@ -42,7 +44,18 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
   // Last name filled in from Drive — replaced if the link changes, unless the user typed their own
   const [autoName, setAutoName] = useState('')
   const [saving, setSaving] = useState(false)
+  // Several links pasted at once
+  const [bulkLinks, setBulkLinks] = useState<string[] | null>(null)
   const [viewerFile, setViewerFile] = useState<{ id: string; url: string; title: string } | null>(null)
+  // Drive folders whose file list is open
+  const [openFolders, setOpenFolders] = useState<Set<string>>(new Set())
+  const toggleFolder = (id: string) =>
+    setOpenFolders((cur) => {
+      const next = new Set(cur)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
 
   useEffect(() => {
     setIsLoading(true)
@@ -81,8 +94,28 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
     setLabel('')
     setUrl('')
     setDescription('')
+    setBulkLinks(null)
     setShowForm(false)
     setError(null)
+  }
+
+  async function handleBulkAdd(entries: BulkLinkEntry[]): Promise<string | null> {
+    if (!profile) return 'Not signed in.'
+    const { error: err } = await supabase.from('document_references').insert(
+      entries.map((e) => ({
+        meeting_id: meetingId,
+        committee_id: committeeId,
+        drive_file_id: e.url,
+        filename: e.name,
+        mime_type: null,
+        description: null,
+        uploaded_by: profile.id,
+      }))
+    )
+    if (err) return err.message
+    resetForm()
+    refetch()
+    return null
   }
 
   async function handleAdd(e: React.FormEvent) {
@@ -159,7 +192,18 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
       )}
 
       {/* Add form */}
-      {showForm && (
+      {showForm && bulkLinks && (
+        <div className="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
+          <BulkLinksForm
+            links={bulkLinks}
+            allowFolders
+            saveLabel="Add"
+            onSave={handleBulkAdd}
+            onCancel={resetForm}
+          />
+        </div>
+      )}
+      {showForm && !bulkLinks && (
         <form onSubmit={handleAdd} className="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-4 space-y-3">
           <DriveLinkInput
             id="material-link"
@@ -169,6 +213,8 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
               setLabel((cur) => (!cur || cur === autoName ? name : cur))
               setAutoName(name)
             }}
+            allowFolders
+            onMultiplePaste={setBulkLinks}
             autoFocus
           />
           <div>
@@ -229,12 +275,23 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
           {materials.map((m) => (
             <li key={m.id} className="flex items-start justify-between py-3">
               <div className="min-w-0 flex-1">
-                <button
-                  onClick={() => openSavedLink(m.drive_file_id, () => setViewerFile({ id: m.id, url: m.drive_file_id, title: m.filename }))}
-                  className="text-sm font-medium text-navy hover:text-navy-dark hover:underline text-left"
-                >
-                  {isWebsiteLink(m.drive_file_id) ? '🌐' : '📄'} {m.filename}
-                </button>
+                {parseDriveLink(m.drive_file_id).kind === 'folder' ? (
+                  <button
+                    onClick={() => toggleFolder(m.id)}
+                    aria-expanded={openFolders.has(m.id)}
+                    className="text-sm font-medium text-navy hover:text-navy-dark hover:underline text-left"
+                  >
+                    📁 {m.filename}{' '}
+                    <span className="text-xs font-normal text-gray-500">{openFolders.has(m.id) ? '▾ Hide files' : '▸ Show files'}</span>
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => openSavedLink(m.drive_file_id, () => setViewerFile({ id: m.id, url: m.drive_file_id, title: m.filename }))}
+                    className="text-sm font-medium text-navy hover:text-navy-dark hover:underline text-left"
+                  >
+                    {isWebsiteLink(m.drive_file_id) ? '🌐' : '📄'} {m.filename}
+                  </button>
+                )}
                 {m.description && (
                   <p className="text-xs text-gray-500 mt-0.5">{m.description}</p>
                 )}
@@ -251,6 +308,9 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
                     </>
                   )}
                 </p>
+                {openFolders.has(m.id) && (
+                  <LinkedFolderBrowser source="document_references" id={m.id} folderUrl={m.drive_file_id} />
+                )}
               </div>
               {canDelete(m) && (
                 <button
