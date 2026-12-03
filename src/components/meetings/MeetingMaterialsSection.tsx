@@ -29,6 +29,8 @@ interface Props {
   variant?: 'meeting' | 'committee'
   /** Show the add button (committee links: members and officers only). */
   canAdd?: boolean
+  /** Told how many items are listed, whenever that changes. */
+  onCountChange?: (count: number) => void
 }
 
 function formatRelative(iso: string): string {
@@ -36,7 +38,7 @@ function formatRelative(iso: string): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
-export default function MeetingMaterialsSection({ meetingId, committeeId, variant = 'meeting', canAdd = true }: Props) {
+export default function MeetingMaterialsSection({ meetingId, committeeId, variant = 'meeting', canAdd = true, onCountChange }: Props) {
   const isCommittee = variant === 'committee'
   const { profile, isOfficer } = useAuth()
   const [materials, setMaterials] = useState<MaterialEntry[]>([])
@@ -99,6 +101,9 @@ export default function MeetingMaterialsSection({ meetingId, committeeId, varian
   }, [meetingId, committeeId, refetchCount])
 
   const refetch = () => setRefetchCount((c) => c + 1)
+  useEffect(() => {
+    if (!isLoading) onCountChange?.(materials.length)
+  }, [materials.length, isLoading, onCountChange])
   // Whose Google Drive each material comes from
   const driveSources = useDriveSources(materials.map((m) => ({ source: 'document_references' as const, id: m.id })))
 

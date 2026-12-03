@@ -34,6 +34,7 @@ import NotesEditor, { sanitizeHtml } from '../components/meetings/NotesEditor'
 import { useMeetingNotes } from '../hooks/useMeetingNotes'
 import { useAutosave, autosaveLabel } from '../hooks/useAutosave'
 import { needsWrapUp } from '../lib/meetingTiming'
+import MeetingReadinessCard from '../components/meetings/MeetingReadinessCard'
 import { useNavigate } from 'react-router-dom'
 import type { AgendaItemStatus, ActionItemPriority, MeetingStatus } from '../types/database'
 
@@ -91,6 +92,13 @@ function formatDate(dateStr: string): string {
  * How long the calendar event should run: the agenda's total when every item has
  * a duration (rounded up to 15 minutes), otherwise one hour.
  */
+function scrollToSection(id: string) {
+  // After the next paint, so a form that just opened is included
+  window.requestAnimationFrame(() =>
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  )
+}
+
 function meetingLengthMinutes(items: { duration_minutes: number | null }[]): number {
   if (items.length === 0 || items.some((i) => !i.duration_minutes)) return 60
   const total = items.reduce((sum, i) => sum + (i.duration_minutes ?? 0), 0)
@@ -258,6 +266,8 @@ export default function MeetingDetailPage() {
   ])
   // Minute-taker assignment control
   const [showAssignMinuteTaker, setShowAssignMinuteTaker] = useState(false)
+  // Reported by the Meeting Materials section, for the "Before the meeting" checklist
+  const [materialsCount, setMaterialsCount] = useState<number | null>(null)
   const [assigningMinuteTaker, setAssigningMinuteTaker] = useState(false)
 
   // Notes state
@@ -1129,6 +1139,29 @@ export default function MeetingDetailPage() {
         </div>
       </div>
 
+      {/* Before the meeting: what's still missing (for the people preparing it) */}
+      {canEdit && meeting.status === 'scheduled' && !needsWrapUp(meeting) && (
+        <MeetingReadinessCard
+          meeting={meeting}
+          agendaCount={agendaItems.length}
+          materialsCount={materialsCount}
+          onAddAgenda={() => {
+            resetAgendaForm()
+            setShowAgendaForm(true)
+            scrollToSection('agenda-section')
+          }}
+          onAddMaterials={() => scrollToSection('materials-section')}
+          onAssignMinuteTaker={
+            canAssignMinuteTaker
+              ? () => {
+                  setShowAssignMinuteTaker(true)
+                  scrollToSection('minutes-section')
+                }
+              : undefined
+          }
+        />
+      )}
+
       {/* Attendance */}
       <AttendanceSection
         meetingId={id!}
@@ -1138,7 +1171,13 @@ export default function MeetingDetailPage() {
       />
 
       {/* Meeting Materials — pre-reads, reports, presentations (visible pre-meeting) */}
-      <MeetingMaterialsSection meetingId={id!} committeeId={meeting?.committee_id ?? null} />
+      <div id="materials-section" className="scroll-mt-4">
+        <MeetingMaterialsSection
+          meetingId={id!}
+          committeeId={meeting?.committee_id ?? null}
+          onCountChange={setMaterialsCount}
+        />
+      </div>
 
       {/* Pending Minutes for Approval — only renders if drafts are linked */}
       <PendingMinutesSection
@@ -1147,7 +1186,7 @@ export default function MeetingDetailPage() {
       />
 
       {/* Agenda Items */}
-      <div className="rounded-xl border border-gray-200 bg-white p-6">
+      <div id="agenda-section" className="scroll-mt-4 rounded-xl border border-gray-200 bg-white p-6">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold text-gray-900">Agenda</h2>
           {!showAgendaForm && canEdit && (
@@ -1615,7 +1654,7 @@ export default function MeetingDetailPage() {
       </div>
 
       {/* Meeting Minutes */}
-      <div className="rounded-xl border border-gray-200 bg-white p-6">
+      <div id="minutes-section" className="scroll-mt-4 rounded-xl border border-gray-200 bg-white p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold text-gray-900">Meeting Minutes</h2>
           {/* Minute-taker banner + assign/handoff control */}

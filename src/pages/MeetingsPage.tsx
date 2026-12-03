@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useCommittees } from '../hooks/useCommittees'
@@ -6,6 +6,7 @@ import { useFilteredMeetings } from '../hooks/useMeetings'
 import YearCalendar from '../components/meetings/YearCalendar'
 import type { MeetingStatus, MeetingWithDetails } from '../types/database'
 import { needsWrapUp, startOfToday } from '../lib/meetingTiming'
+import { loadReadiness, readinessSteps, type Readiness } from '../lib/meetingReadiness'
 
 const statusColors: Record<MeetingStatus, string> = {
   scheduled: 'bg-green-100 text-green-800',
@@ -14,15 +15,17 @@ const statusColors: Record<MeetingStatus, string> = {
   cancelled: 'bg-red-100 text-red-800',
 }
 
-function formatMeetingDate(dateStr: string): string {
+function formatDay(dateStr: string): string {
   return new Date(dateStr).toLocaleDateString('en-US', {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
     year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
   })
+}
+
+function formatTime(dateStr: string): string {
+  return new Date(dateStr).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
 }
 
 export default function MeetingsPage() {
@@ -53,6 +56,21 @@ export default function MeetingsPage() {
   const wrapUpCount = past.filter(needsWrapUp).length
   // Past meetings open by themselves when there's nothing upcoming to show
   const pastOpen = showPast || upcoming.length === 0
+
+  // What's still missing for each upcoming meeting
+  const [readiness, setReadiness] = useState<Record<string, Readiness>>({})
+  const upcomingKey = upcoming.map((m) => `${m.id}:${m.minute_taker_id ?? ''}`).join(',')
+  useEffect(() => {
+    let cancelled = false
+    loadReadiness(upcoming)
+      .then((r) => !cancelled && setReadiness(r))
+      .catch(() => !cancelled && setReadiness({}))
+    return () => {
+      cancelled = true
+    }
+    // upcomingKey captures the meetings that matter
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [upcomingKey])
 
   return (
     <div className="space-y-6">
@@ -132,7 +150,12 @@ export default function MeetingsPage() {
               {meetings.length === 0 ? 'No meetings found' : 'No upcoming meetings'}
             </div>
           ) : (
-            <MeetingTable meetings={upcoming} onOpen={(id) => navigate(`/meetings/${id}`)} markNext />
+            <MeetingTable
+              meetings={upcoming}
+              onOpen={(id) => navigate(`/meetings/${id}`)}
+              markNext
+              readiness={readiness}
+            />
           )}
         </div>
       </section>
@@ -172,11 +195,14 @@ function MeetingTable({
   meetings,
   onOpen,
   markNext = false,
+  readiness,
 }: {
   meetings: MeetingWithDetails[]
   onOpen: (id: string) => void
   /** Tag the first non-cancelled meeting as "Next". */
   markNext?: boolean
+  /** When given, shows a "Preparation" column in place of Status (badges by the title instead). */
+  readiness?: Record<string, Readiness>
 }) {
   const nextId = markNext ? meetings.find((m) => m.status !== 'cancelled')?.id : undefined
   return (
@@ -184,10 +210,11 @@ function MeetingTable({
       <table className="w-full">
         <thead>
           <tr className="border-b border-gray-200 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-            <th className="px-6 py-3">Date</th>
-            <th className="px-6 py-3">Title</th>
-            <th className="px-6 py-3">Committee</th>
-            <th className="px-6 py-3">Status</th>
+            <th className="px-4 py-3">Date</th>
+            <th className="px-4 py-3">Title</th>
+            <th className="px-4 py-3">Committee</th>
+            {!readiness && <th className="px-4 py-3">Status</th>}
+            {readiness && <th className="px-4 py-3">Preparation</th>}
           </tr>
         </thead>
         <tbody className="divide-y divide-gray-100">
@@ -199,10 +226,11 @@ function MeetingTable({
                 onClick={() => onOpen(meeting.id)}
                 className="cursor-pointer transition-colors hover:bg-gray-50"
               >
-                <td className="px-6 py-4 text-sm text-gray-500">
-                  {formatMeetingDate(meeting.meeting_date)}
+                <td className="px-4 py-4 text-sm text-gray-500">
+                  <span className="block whitespace-nowrap">{formatDay(meeting.meeting_date)}</span>
+                  <span className="block whitespace-nowrap text-xs text-gray-400">{formatTime(meeting.meeting_date)}</span>
                 </td>
-                <td className="px-6 py-4 text-sm font-medium text-gray-900">
+                <td className="px-4 py-4 text-sm font-medium text-gray-900">
                   <a
                     href={`/meetings/${meeting.id}`}
                     onClick={(e) => {
@@ -214,36 +242,75 @@ function MeetingTable({
                   >
                     {meeting.title}
                   </a>
+                  {readiness && meeting.status !== 'scheduled' && (
+                    <span
+                      className={`ml-2 whitespace-nowrap rounded-full px-2 py-0.5 align-middle text-[10px] font-semibold capitalize ${statusColors[meeting.status]}`}
+                    >
+                      {meeting.status.replace('_', ' ')}
+                    </span>
+                  )}
                   {meeting.id === nextId && (
                     <span className="ml-2 rounded-full bg-navy px-2 py-0.5 align-middle text-[10px] font-semibold uppercase tracking-wide text-white">
                       Next
                     </span>
                   )}
                 </td>
-                <td className="px-6 py-4 text-sm text-gray-500">
+                <td className="px-4 py-4 text-sm text-gray-500">
                   {meeting.committee?.name ?? 'Full Board'}
                 </td>
-                <td className="px-6 py-4">
-                  {wrapUp ? (
-                    <span
-                      className="whitespace-nowrap rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800"
-                      title="The meeting date has passed but it was never ended. Open it to end the meeting and finish the minutes."
-                    >
-                      Needs wrap-up
-                    </span>
-                  ) : (
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${statusColors[meeting.status]}`}
-                    >
-                      {meeting.status.replace('_', ' ')}
-                    </span>
-                  )}
-                </td>
+                {!readiness && (
+                  <td className="px-4 py-4">
+                    {wrapUp ? (
+                      <span
+                        className="whitespace-nowrap rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800"
+                        title="The meeting date has passed but it was never ended. Open it to end the meeting and finish the minutes."
+                      >
+                        Needs wrap-up
+                      </span>
+                    ) : (
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${statusColors[meeting.status]}`}
+                      >
+                        {meeting.status.replace('_', ' ')}
+                      </span>
+                    )}
+                  </td>
+                )}
+                {readiness && (
+                  <td className="px-4 py-4">
+                    <ReadinessSummary
+                      readiness={meeting.status === 'cancelled' ? undefined : readiness[meeting.id]}
+                    />
+                  </td>
+                )}
               </tr>
             )
           })}
         </tbody>
       </table>
     </div>
+  )
+}
+
+function ReadinessSummary({ readiness }: { readiness?: Readiness }) {
+  if (!readiness) return <span className="text-xs text-gray-300">—</span>
+  const steps = readinessSteps(readiness)
+  const missing = steps.filter((s) => !s.done)
+  const tooltip = steps.map((s) => `${s.done ? '✓' : '○'} ${s.label}`).join('\n')
+  if (missing.length === 0) {
+    return (
+      <span className="whitespace-nowrap text-xs font-medium text-green-700" title={tooltip}>
+        ✓ Ready
+      </span>
+    )
+  }
+  return (
+    <ul className="space-y-0.5 text-xs text-amber-700" title={tooltip}>
+      {missing.map((s) => (
+        <li key={s.key} className="whitespace-nowrap">
+          ○ {s.short}
+        </li>
+      ))}
+    </ul>
   )
 }
