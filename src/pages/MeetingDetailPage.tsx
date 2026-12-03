@@ -32,6 +32,8 @@ import { buildIcs } from '../lib/ics'
 import { org } from '../config/org'
 import NotesEditor, { sanitizeHtml } from '../components/meetings/NotesEditor'
 import { useMeetingNotes } from '../hooks/useMeetingNotes'
+import { useAutosave, autosaveLabel } from '../hooks/useAutosave'
+import { needsWrapUp } from '../lib/meetingTiming'
 import { useNavigate } from 'react-router-dom'
 import type { AgendaItemStatus, ActionItemPriority, MeetingStatus } from '../types/database'
 
@@ -85,16 +87,26 @@ function formatDate(dateStr: string): string {
 
 /** Build a Google Calendar "create event" URL pre-filled with meeting details.
  *  Opens in a new tab — user creates the event from their own Google account. */
+/**
+ * How long the calendar event should run: the agenda's total when every item has
+ * a duration (rounded up to 15 minutes), otherwise one hour.
+ */
+function meetingLengthMinutes(items: { duration_minutes: number | null }[]): number {
+  if (items.length === 0 || items.some((i) => !i.duration_minutes)) return 60
+  const total = items.reduce((sum, i) => sum + (i.duration_minutes ?? 0), 0)
+  return Math.max(30, Math.ceil(total / 15) * 15)
+}
+
 function buildGoogleCalendarUrl(
   title: string,
   meetingDate: string,
-  durationHours: number,
+  durationMinutes: number,
   location: string | null,
   description: string | null,
   attendeeEmails: string[]
 ): string {
   const start = new Date(meetingDate)
-  const end = new Date(start.getTime() + durationHours * 60 * 60 * 1000)
+  const end = new Date(start.getTime() + durationMinutes * 60 * 1000)
 
   // Google Calendar expects: YYYYMMDDTHHmmssZ
   const fmt = (d: Date) =>
@@ -124,7 +136,7 @@ export default function MeetingDetailPage() {
   const { data: agendaItems, isLoading: agendaLoading, refetch: refetchAgenda } = useAgendaItems(id)
   const { data: actionItems, isLoading: actionsLoading, refetch: refetchActions } = useAllActionItems({ meetingId: id })
   const { data: minutes, isLoading: minutesLoading, refetch: refetchMinutes } = useMeetingMinutes(id)
-  const { data: notes, isLoading: notesLoading, refetch: refetchNotes } = useMeetingNotes(id)
+  const { data: notes, isLoading: notesLoading } = useMeetingNotes(id)
   const { data: profiles } = useProfiles()
   const { data: allProfiles } = useAllProfiles(true)
   const { data: committeeMembers } = useCommitteeMembers(meeting?.committee_id ?? null)
@@ -143,7 +155,7 @@ export default function MeetingDetailPage() {
   const [inviteesCopied, setInviteesCopied] = useState(false)
 
   /** Download a standard .ics so anyone can add the meeting to Outlook, Apple
-   *  Calendar, Google Calendar, etc. Same 1-hour default as the Google link. */
+   *  Calendar, Google Calendar, etc. Same length as the Google link. */
   function handleDownloadIcs() {
     if (!meeting) return
     const start = new Date(meeting.meeting_date)
@@ -154,7 +166,7 @@ export default function MeetingDetailPage() {
         uid: `${meeting.id}@${window.location.hostname}`,
         title: meeting.title,
         start,
-        end: new Date(start.getTime() + 60 * 60 * 1000),
+        end: new Date(start.getTime() + meetingLengthMinutes(agendaItems) * 60 * 1000),
         location: meeting.location,
         description: details,
         url: meetingUrl,
@@ -299,6 +311,30 @@ export default function MeetingDetailPage() {
   const isChairOrAdmin = !!profile && (profile.role === 'chair' || profile.is_admin === true)
   const canEditMinutes =
     isChairOrAdmin || isMinuteTaker
+
+  // Notes and draft minutes save themselves while people type
+  const notesAutosave = useAutosave(notesHtml, {
+    ready: notesInitialized,
+    enabled: !!canEditMinutes && !!id && !!profile,
+    save: async (html) => {
+      const { error } = await supabase
+        .from('meeting_notes')
+        .upsert(
+          { meeting_id: id, content_html: sanitizeHtml(html), updated_by: profile!.id },
+          { onConflict: 'meeting_id' }
+        )
+      if (error) throw error
+    },
+  })
+  const minutesAutosave = useAutosave(minutesContent, {
+    ready: minutesInitialized,
+    enabled: !!canEditMinutes && minutes?.status === 'draft',
+    save: async (content) => {
+      if (!minutes) return
+      const { error } = await supabase.from('meeting_minutes').update({ content }).eq('id', minutes.id)
+      if (error) throw error
+    },
+  })
   // Officers can (re)assign the minute-taker
   const canAssignMinuteTaker = isOfficer
 
@@ -327,14 +363,17 @@ export default function MeetingDetailPage() {
       // When marking as completed, capture the adjournment timestamp (if not already set).
       // When reopening (scheduled), clear it so it gets re-captured at next End.
       const updates: Record<string, unknown> = { status }
-      if (status === 'completed' && !meeting?.adjourned_at) {
+      // (Not when wrapping up after the meeting's day: "now" isn't when it adjourned.)
+      if (status === 'completed' && !meeting?.adjourned_at && !(meeting && needsWrapUp(meeting))) {
         updates.adjourned_at = new Date().toISOString()
       } else if (status === 'scheduled') {
         updates.adjourned_at = null
       }
+      // Save anything typed in the notes / minutes before the page updates
+      await Promise.all([notesAutosave.flush(), minutesAutosave.flush()])
       const { error } = await supabase.from('meetings').update(updates).eq('id', id)
       if (error) throw error
-      window.location.reload()
+      refetchMeeting()
     } catch (err) {
       setSectionError((err as Error).message)
     }
@@ -699,23 +738,9 @@ export default function MeetingDetailPage() {
   // ---- Notes ----
 
   async function handleSaveNotes() {
-    if (!id || !profile) return
     setNotesSaving(true)
-    setSectionError(null)
-    try {
-      const { error } = await supabase
-        .from('meeting_notes')
-        .upsert(
-          { meeting_id: id, content_html: sanitizeHtml(notesHtml), updated_by: profile.id },
-          { onConflict: 'meeting_id' }
-        )
-      if (error) throw error
-      refetchNotes()
-    } catch (err) {
-      setSectionError((err as Error).message)
-    } finally {
-      setNotesSaving(false)
-    }
+    await notesAutosave.flush()
+    setNotesSaving(false)
   }
 
   function notesDocTitle(): string {
@@ -970,12 +995,36 @@ export default function MeetingDetailPage() {
               <p className="mt-2 text-sm text-gray-600">{meeting.description}</p>
             )}
           </div>
-          <span
-            className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${meetingStatusColors[meeting.status]}`}
-          >
-            {meeting.status.replace('_', ' ')}
-          </span>
+          {needsWrapUp(meeting) ? (
+            <span className="shrink-0 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+              Needs wrap-up
+            </span>
+          ) : (
+            <span
+              className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${meetingStatusColors[meeting.status]}`}
+            >
+              {meeting.status.replace('_', ' ')}
+            </span>
+          )}
         </div>
+
+        {needsWrapUp(meeting) && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <span>
+              This meeting's date has passed, but it was never ended, so it still shows as{' '}
+              {meeting.status === 'in_progress' ? 'in progress' : 'scheduled'}.
+              {canEdit ? ' Mark it completed if it took place, or cancel it if it didn\'t.' : ''}
+            </span>
+            {canEdit && (
+              <button
+                onClick={() => updateMeetingStatus('completed')}
+                className="shrink-0 rounded-lg bg-navy px-3 py-1.5 text-xs font-medium text-white hover:bg-navy-dark"
+              >
+                Mark as completed
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Action buttons */}
         <div className="mt-4 flex flex-wrap gap-2">
@@ -987,7 +1036,7 @@ export default function MeetingDetailPage() {
               Edit
             </Link>
           )}
-          {meeting.status === 'scheduled' && canEdit && (
+          {meeting.status === 'scheduled' && canEdit && !needsWrapUp(meeting) && (
             <button
               onClick={() => updateMeetingStatus('in_progress')}
               className="rounded-lg bg-navy px-4 py-2 text-sm font-medium text-white hover:bg-navy-dark"
@@ -1005,10 +1054,17 @@ export default function MeetingDetailPage() {
           )}
           {(meeting.status === 'scheduled' || meeting.status === 'in_progress') && canEdit && (
             <button
-              onClick={() => updateMeetingStatus('cancelled')}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `Cancel "${meeting.title}"? It will show as Cancelled for everyone. Board members aren't notified automatically — update or cancel the calendar invite too. You can reopen it later.`
+                  )
+                )
+                  updateMeetingStatus('cancelled')
+              }}
               className="rounded-lg border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50"
             >
-              Cancel
+              Cancel meeting
             </button>
           )}
           {meeting.status === 'cancelled' && canEdit && (
@@ -1033,7 +1089,7 @@ export default function MeetingDetailPage() {
               href={buildGoogleCalendarUrl(
                 meeting.title,
                 meeting.meeting_date,
-                1,
+                meetingLengthMinutes(agendaItems),
                 meeting.location,
                 meeting.description,
                 calendarInviteEmails
@@ -1702,6 +1758,14 @@ export default function MeetingDetailPage() {
                   {minutesSaving ? 'Saving...' : 'Save Draft'}
                 </button>
               )}
+              {canEditMinutes && (
+                <span
+                  className={`self-center text-xs ${minutesAutosave.error ? 'text-red-600' : 'text-gray-400'}`}
+                  aria-live="polite"
+                >
+                  {autosaveLabel(minutesAutosave) || 'The minutes text saves automatically as you type.'}
+                </span>
+              )}
               {isOfficer && (
                 <button
                   onClick={handleApproveMinutes}
@@ -1803,17 +1867,20 @@ export default function MeetingDetailPage() {
 
         {canEditMinutes && (
           <div className="mt-3 flex items-center gap-3">
-            <button
-              onClick={handleSaveNotes}
-              disabled={notesSaving}
-              className="rounded-lg bg-navy px-4 py-2 text-sm font-medium text-white hover:bg-navy-dark disabled:opacity-50"
+            <span
+              className={`text-xs ${notesAutosave.error ? 'text-red-600' : 'text-gray-400'}`}
+              aria-live="polite"
             >
-              {notesSaving ? 'Saving…' : 'Save Notes'}
-            </button>
-            {notes?.updated_at && (
-              <span className="text-xs text-gray-400">
-                Last saved {formatDate(notes.updated_at)}
-              </span>
+              {autosaveLabel(notesAutosave, notes?.updated_at) || 'Notes save automatically as you type.'}
+            </span>
+            {(notesAutosave.dirty || notesAutosave.error) && (
+              <button
+                onClick={handleSaveNotes}
+                disabled={notesSaving || notesAutosave.saving}
+                className="text-xs font-medium text-navy hover:text-navy-dark disabled:opacity-50"
+              >
+                {notesAutosave.error ? 'Try again' : 'Save now'}
+              </button>
             )}
           </div>
         )}

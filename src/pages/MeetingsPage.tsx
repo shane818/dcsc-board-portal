@@ -4,7 +4,8 @@ import { useAuth } from '../context/AuthContext'
 import { useCommittees } from '../hooks/useCommittees'
 import { useFilteredMeetings } from '../hooks/useMeetings'
 import YearCalendar from '../components/meetings/YearCalendar'
-import type { MeetingStatus } from '../types/database'
+import type { MeetingStatus, MeetingWithDetails } from '../types/database'
+import { needsWrapUp, startOfToday } from '../lib/meetingTiming'
 
 const statusColors: Record<MeetingStatus, string> = {
   scheduled: 'bg-green-100 text-green-800',
@@ -31,6 +32,7 @@ export default function MeetingsPage() {
 
   const [selectedCommitteeId, setSelectedCommitteeId] = useState<string | null>(null)
   const [selectedStatus, setSelectedStatus] = useState<MeetingStatus | 'all'>('all')
+  const [showPast, setShowPast] = useState(false)
 
   const canCreateMeeting = isOfficer || memberships.some((m) => m.role === 'chair')
 
@@ -42,6 +44,15 @@ export default function MeetingsPage() {
     committeeId: selectedCommitteeId,
     status: selectedStatus,
   })
+
+  // Upcoming = today onward, soonest first; past = newest first
+  const todayStart = startOfToday()
+  const isUpcoming = (m: MeetingWithDetails) => new Date(m.meeting_date) >= todayStart
+  const upcoming = meetings.filter(isUpcoming)
+  const past = meetings.filter((m) => !isUpcoming(m)).reverse()
+  const wrapUpCount = past.filter(needsWrapUp).length
+  // Past meetings open by themselves when there's nothing upcoming to show
+  const pastOpen = showPast || upcoming.length === 0
 
   return (
     <div className="space-y-6">
@@ -103,63 +114,136 @@ export default function MeetingsPage() {
         </div>
       </div>
 
-      {/* Meetings Table */}
-      <div className="rounded-xl border border-gray-200 bg-white">
-        {isLoading ? (
-          <div className="flex items-center justify-center p-12">
-            <div className="mx-auto h-6 w-6 animate-spin rounded-full border-4 border-navy border-t-transparent" />
-            <span className="ml-3 text-sm text-gray-500">Loading meetings...</span>
-          </div>
-        ) : error ? (
-          <div className="p-12 text-center text-sm text-red-500">{error}</div>
-        ) : meetings.length === 0 ? (
-          <div className="p-12 text-center text-sm text-gray-400">
-            No meetings found
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
-              <tr className="border-b border-gray-200 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                <th className="px-6 py-3">Date</th>
-                <th className="px-6 py-3">Title</th>
-                <th className="px-6 py-3">Committee</th>
-                <th className="px-6 py-3">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {meetings.map((meeting) => (
-                <tr
-                  key={meeting.id}
-                  onClick={() => navigate(`/meetings/${meeting.id}`)}
-                  className="cursor-pointer transition-colors hover:bg-gray-50"
-                >
-                  <td className="px-6 py-4 text-sm text-gray-500">
-                    {formatMeetingDate(meeting.meeting_date)}
-                  </td>
-                  <td className="px-6 py-4 text-sm font-medium text-gray-900">
+      {/* Upcoming meetings */}
+      <section aria-labelledby="upcoming-heading" className="space-y-2">
+        <h2 id="upcoming-heading" className="text-sm font-semibold uppercase tracking-wider text-gray-500">
+          Upcoming
+        </h2>
+        <div className="rounded-xl border border-gray-200 bg-white">
+          {isLoading ? (
+            <div className="flex items-center justify-center p-12">
+              <div className="mx-auto h-6 w-6 animate-spin rounded-full border-4 border-navy border-t-transparent" />
+              <span className="ml-3 text-sm text-gray-500">Loading meetings...</span>
+            </div>
+          ) : error ? (
+            <div className="p-12 text-center text-sm text-red-500">{error}</div>
+          ) : upcoming.length === 0 ? (
+            <div className="p-8 text-center text-sm text-gray-400">
+              {meetings.length === 0 ? 'No meetings found' : 'No upcoming meetings'}
+            </div>
+          ) : (
+            <MeetingTable meetings={upcoming} onOpen={(id) => navigate(`/meetings/${id}`)} markNext />
+          )}
+        </div>
+      </section>
+
+      {/* Past meetings (collapsed by default) */}
+      {!isLoading && !error && past.length > 0 && (
+        <section className="space-y-2">
+          <button
+            type="button"
+            onClick={() => setShowPast((v) => !v)}
+            aria-expanded={pastOpen}
+            className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-gray-500 hover:text-gray-700"
+          >
+            <span aria-hidden="true">{pastOpen ? '▾' : '▸'}</span>
+            Past ({past.length})
+            {wrapUpCount > 0 && (
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium normal-case tracking-normal text-amber-800">
+                {wrapUpCount} {wrapUpCount === 1 ? 'needs' : 'need'} wrap-up
+              </span>
+            )}
+          </button>
+          {pastOpen && (
+            <div className="rounded-xl border border-gray-200 bg-white">
+              <MeetingTable meetings={past} onOpen={(id) => navigate(`/meetings/${id}`)} />
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Full-year calendar view (honors the filters above) */}
+      {!isLoading && !error && <YearCalendar meetings={meetings} />}
+    </div>
+  )
+}
+
+function MeetingTable({
+  meetings,
+  onOpen,
+  markNext = false,
+}: {
+  meetings: MeetingWithDetails[]
+  onOpen: (id: string) => void
+  /** Tag the first non-cancelled meeting as "Next". */
+  markNext?: boolean
+}) {
+  const nextId = markNext ? meetings.find((m) => m.status !== 'cancelled')?.id : undefined
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full">
+        <thead>
+          <tr className="border-b border-gray-200 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+            <th className="px-6 py-3">Date</th>
+            <th className="px-6 py-3">Title</th>
+            <th className="px-6 py-3">Committee</th>
+            <th className="px-6 py-3">Status</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-gray-100">
+          {meetings.map((meeting) => {
+            const wrapUp = needsWrapUp(meeting)
+            return (
+              <tr
+                key={meeting.id}
+                onClick={() => onOpen(meeting.id)}
+                className="cursor-pointer transition-colors hover:bg-gray-50"
+              >
+                <td className="px-6 py-4 text-sm text-gray-500">
+                  {formatMeetingDate(meeting.meeting_date)}
+                </td>
+                <td className="px-6 py-4 text-sm font-medium text-gray-900">
+                  <a
+                    href={`/meetings/${meeting.id}`}
+                    onClick={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      onOpen(meeting.id)
+                    }}
+                    className="hover:underline"
+                  >
                     {meeting.title}
-                  </td>
-                  <td className="px-6 py-4 text-sm text-gray-500">
-                    {meeting.committee?.name ?? 'Full Board'}
-                  </td>
-                  <td className="px-6 py-4">
+                  </a>
+                  {meeting.id === nextId && (
+                    <span className="ml-2 rounded-full bg-navy px-2 py-0.5 align-middle text-[10px] font-semibold uppercase tracking-wide text-white">
+                      Next
+                    </span>
+                  )}
+                </td>
+                <td className="px-6 py-4 text-sm text-gray-500">
+                  {meeting.committee?.name ?? 'Full Board'}
+                </td>
+                <td className="px-6 py-4">
+                  {wrapUp ? (
+                    <span
+                      className="whitespace-nowrap rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800"
+                      title="The meeting date has passed but it was never ended. Open it to end the meeting and finish the minutes."
+                    >
+                      Needs wrap-up
+                    </span>
+                  ) : (
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${statusColors[meeting.status]}`}
                     >
                       {meeting.status.replace('_', ' ')}
                     </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
-        )}
-      </div>
-
-      {/* Full-year calendar view (honors the filters above) */}
-      {!isLoading && !error && <YearCalendar meetings={meetings} />}
+                  )}
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
     </div>
   )
 }
