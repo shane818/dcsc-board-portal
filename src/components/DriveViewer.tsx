@@ -19,8 +19,36 @@ interface DriveViewerProps {
 
 type PortalState =
   | { status: 'loading' }
-  | { status: 'ready'; objectUrl: string; kind: string; fileName: string; source: DriveFileSource | null }
+  | {
+      status: 'ready'
+      objectUrl: string
+      kind: string
+      fileName: string
+      source: DriveFileSource | null
+      /** For HTML files: the page's source, shown in a sandboxed frame. */
+      html?: string
+    }
   | { status: 'unavailable'; reason: string }
+
+/**
+ * HTML dashboards run in a sandbox WITHOUT allow-same-origin, so their scripts get
+ * a throwaway origin: they can't read the portal's sign-in, call its APIs as the
+ * viewer, or navigate the portal page. Links open in new tabs.
+ */
+const HTML_SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals'
+
+/** Make plain links in an HTML dashboard open in a new tab instead of inside the frame. */
+function withNewTabLinks(html: string): string {
+  if (/<base\b/i.test(html)) return html
+  const base = '<base target="_blank">'
+  // Insert after <head> (or after the doctype) so the page keeps standards mode.
+  const anchor = html.match(/<head\b[^>]*>/i) ?? html.match(/^\s*<!doctype[^>]*>/i)
+  if (anchor && anchor.index !== undefined) {
+    const at = anchor.index + anchor[0].length
+    return html.slice(0, at) + base + html.slice(at)
+  }
+  return base + html
+}
 
 /** If Google's own preview hasn't loaded by then, assume it's stuck and say so. */
 const LOAD_TIMEOUT_MS = 10000
@@ -58,10 +86,13 @@ export default function DriveViewer({ url, title, source, onClose }: DriveViewer
     let objectUrl: string | null = null
     let cancelled = false
     fetchDriveContent(source)
-      .then((c) => {
+      .then(async (c) => {
+        // HTML is only ever offered as a plain-text download, never opened with the portal's origin.
+        const blob = c.kind === 'html' ? new Blob([c.blob], { type: 'text/plain' }) : c.blob
+        const html = c.kind === 'html' ? withNewTabLinks(await c.blob.text()) : undefined
         if (cancelled) return
-        objectUrl = URL.createObjectURL(c.blob)
-        setPortal({ status: 'ready', objectUrl, kind: c.kind, fileName: c.fileName, source: c.source })
+        objectUrl = URL.createObjectURL(blob)
+        setPortal({ status: 'ready', objectUrl, kind: c.kind, fileName: c.fileName, source: c.source, html })
       })
       .catch((e: Error & { reason?: string }) => {
         if (!cancelled) setPortal({ status: 'unavailable', reason: e.reason ?? 'error' })
@@ -160,7 +191,15 @@ export default function DriveViewer({ url, title, source, onClose }: DriveViewer
         </div>
       ) : portal.status === 'ready' && !isOfficeFile ? (
         <div className="flex-1 p-1 sm:p-4" onClick={(e) => e.stopPropagation()}>
-          {portal.kind === 'image' ? (
+          {portal.kind === 'html' ? (
+            <iframe
+              srcDoc={portal.html}
+              sandbox={HTML_SANDBOX}
+              referrerPolicy="no-referrer"
+              className="h-full w-full rounded-lg bg-white"
+              title={title ?? 'Dashboard'}
+            />
+          ) : portal.kind === 'image' ? (
             <div className="flex h-full items-center justify-center rounded-lg bg-white p-2">
               <img src={portal.objectUrl} alt={title ?? portal.fileName} className="max-h-full max-w-full object-contain" />
             </div>

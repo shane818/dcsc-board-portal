@@ -71,6 +71,7 @@ export const DRIVE_KIND_LABELS: Record<string, string> = {
   drawing: 'Google Drawing',
   pdf: 'PDF',
   image: 'Image',
+  html: 'HTML page',
   office: 'Office file',
   folder: 'Folder',
   other: 'File',

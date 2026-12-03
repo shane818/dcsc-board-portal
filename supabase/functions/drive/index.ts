@@ -203,7 +203,10 @@ function parseDriveLink(raw: string): { kind: "file" | "folder" | "not_drive" | 
   return { kind: "invalid" };
 }
 
-type FileKind = "doc" | "sheet" | "slides" | "drawing" | "pdf" | "image" | "office" | "folder" | "other";
+type FileKind = "doc" | "sheet" | "slides" | "drawing" | "pdf" | "image" | "html" | "office" | "folder" | "other";
+
+/** HTML dashboards are read whole into the browser, so keep them reasonably small. */
+const MAX_HTML_BYTES = 15 * 1024 * 1024;
 
 const GOOGLE_EXPORTABLE: Record<string, FileKind> = {
   "application/vnd.google-apps.document": "doc",
@@ -219,6 +222,7 @@ function classify(mimeType: string): FileKind {
   if (mimeType === "application/vnd.google-apps.folder") return "folder";
   if (mimeType === "application/pdf") return "pdf";
   if (mimeType.startsWith("image/")) return "image";
+  if (mimeType === "text/html" || mimeType === "application/xhtml+xml") return "html";
   if (/msword|ms-excel|ms-powerpoint|officedocument/.test(mimeType)) return "office";
   return "other";
 }
@@ -227,6 +231,7 @@ interface PortalFileMeta {
   id: string;
   name: string;
   mimeType: string;
+  size?: string;
   parents?: string[];
   owners?: { displayName?: string; emailAddress?: string }[];
   driveId?: string;
@@ -271,7 +276,7 @@ async function describeSource(meta: PortalFileMeta): Promise<FileSource | null> 
 /** Metadata as the portal (service account) sees it; null = not shared with the portal / not found. */
 async function getPortalFileMeta(fileId: string): Promise<PortalFileMeta | null> {
   const token = await getGoogleAccessToken();
-  const fields = encodeURIComponent("id,name,mimeType,parents,owners(displayName,emailAddress),driveId");
+  const fields = encodeURIComponent("id,name,mimeType,size,parents,owners(displayName,emailAddress),driveId");
   const res = await fetchWithTimeout(
     `https://www.googleapis.com/drive/v3/files/${fileId}?fields=${fields}&supportsAllDrives=true`,
     { headers: { Authorization: `Bearer ${token}` } }
@@ -506,7 +511,7 @@ async function handleCheck(supabase: ReturnType<typeof createClient>, link: stri
     ok: true,
     name: meta.name,
     kind,
-    previewable: kind in { doc: 1, sheet: 1, slides: 1, drawing: 1, pdf: 1, image: 1 },
+    previewable: kind in { doc: 1, sheet: 1, slides: 1, drawing: 1, pdf: 1, image: 1, html: 1 },
     source: await (async () => {
       const src = await describeSource(meta);
       await withRosterNames(supabase, [src]);
@@ -606,6 +611,9 @@ async function handleContent(
   if (kind === "folder" || kind === "other") {
     return jsonResponse({ error: "This item can't be shown in the portal", reason: kind }, 422);
   }
+  if (kind === "html" && Number(meta.size ?? 0) > MAX_HTML_BYTES) {
+    return jsonResponse({ error: "File is too large to show in the portal", reason: "too_large" }, 413);
+  }
 
   const token = await getGoogleAccessToken();
   const exportPdf = kind in GOOGLE_EXPORTABLE_KINDS;
@@ -634,9 +642,15 @@ async function handleContent(
   const fileSource = await describeSource(meta);
   await withRosterNames(supabase, [fileSource]);
 
-  const contentType = exportPdf ? "application/pdf" : meta.mimeType || "application/octet-stream";
+  // HTML is sent as plain text so nothing ever renders it with the portal's
+  // privileges; the viewer shows it in a sandboxed frame with its own origin.
+  const contentType = exportPdf
+    ? "application/pdf"
+    : kind === "html"
+      ? "text/plain; charset=utf-8"
+      : meta.mimeType || "application/octet-stream";
   const fileName = exportPdf ? `${meta.name}.pdf` : meta.name;
-  const disposition = kind === "office" ? "attachment" : "inline";
+  const disposition = kind === "office" || kind === "html" ? "attachment" : "inline";
   return new Response(res.body, {
     status: 200,
     headers: {
