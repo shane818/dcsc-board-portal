@@ -30,7 +30,7 @@ export default function LoginPage() {
               alt={org.name}
               className={
                 org.logoOnLight
-                  ? 'logo-plate mx-auto h-20 w-auto object-contain shadow-lg'
+                  ? 'logo-backing mx-auto h-20 w-auto object-contain'
                   : 'mx-auto h-24 w-24 object-contain drop-shadow-lg'
               }
             />

@@ -224,6 +224,7 @@ html.dark .logo-plate-night {
   border-radius: 0.625rem;
   padding: 0.375rem 0.625rem;
 }
+.logo-backing { background-color: #fff; border-radius: 0.25rem; } /* white only behind the logo itself */
 .logo-plate.logo-plate-sm { border-radius: 0.5rem; padding: 0.25rem 0.375rem; }
 
 html.dark .notes-content h2,
