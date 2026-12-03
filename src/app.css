@@ -25,3 +25,197 @@
 .notes-content h3 { font-size: 1rem; font-weight: 700; color: #374151; margin: 0.4rem 0 0.2rem; }
 .notes-content p { margin: 0.25rem 0; }
 .notes-content a { color: #2B2D6B; text-decoration: underline; }
+
+/* ------------------------------------------------------------------
+   Night mode. <html class="dark"> is set by src/lib/theme.ts (and the
+   inline script in index.html, so there's no white flash on load).
+   Same look as the day theme: navy and crest red on a navy-black page.
+   ------------------------------------------------------------------ */
+html.dark {
+  color-scheme: dark;
+  --color-surface: #0E0F1E;
+  /* Navy-tinted neutrals, light-to-dark scale flipped */
+  --color-gray-50: #1D1F3B;
+  --color-gray-100: #23264A;
+  --color-gray-200: #2C2F55;
+  --color-gray-300: #3A3D66;
+  --color-gray-400: #8487AA;
+  --color-gray-500: #A1A4C4;
+  --color-gray-600: #B5B7D3;
+  --color-gray-700: #C9CBE2;
+  --color-gray-800: #DDDEEE;
+  --color-gray-900: #ECEDF7;
+  --color-gray-950: #F5F5FB;
+  /* Status colours: pale tints become deep, deep text becomes light;
+     mid shades (300-600, used for solid buttons) stay as they are */
+  --color-amber-50: oklch(27.9% 0.077 45.635);
+  --color-amber-100: oklch(41.4% 0.112 45.904);
+  --color-amber-200: oklch(47.3% 0.137 46.201);
+  --color-amber-700: oklch(87.9% 0.169 91.605);
+  --color-amber-800: oklch(92.4% 0.12 95.746);
+  --color-amber-900: oklch(96.2% 0.059 95.617);
+  --color-amber-950: oklch(98.7% 0.022 95.277);
+  --color-blue-50: oklch(28.2% 0.091 267.935);
+  --color-blue-100: oklch(37.9% 0.146 265.522);
+  --color-blue-200: oklch(42.4% 0.199 265.638);
+  --color-blue-700: oklch(80.9% 0.105 251.813);
+  --color-blue-800: oklch(88.2% 0.059 254.128);
+  --color-blue-900: oklch(93.2% 0.032 255.585);
+  --color-blue-950: oklch(97% 0.014 254.604);
+  --color-cyan-50: oklch(30.2% 0.056 229.695);
+  --color-cyan-100: oklch(39.8% 0.07 227.392);
+  --color-cyan-200: oklch(45% 0.085 224.283);
+  --color-cyan-700: oklch(86.5% 0.127 207.078);
+  --color-cyan-800: oklch(91.7% 0.08 205.041);
+  --color-cyan-900: oklch(95.6% 0.045 203.388);
+  --color-cyan-950: oklch(98.4% 0.019 200.873);
+  --color-emerald-50: oklch(26.2% 0.051 172.552);
+  --color-emerald-100: oklch(37.8% 0.077 168.94);
+  --color-emerald-200: oklch(43.2% 0.095 166.913);
+  --color-emerald-700: oklch(84.5% 0.143 164.978);
+  --color-emerald-800: oklch(90.5% 0.093 164.15);
+  --color-emerald-900: oklch(95% 0.052 163.051);
+  --color-emerald-950: oklch(97.9% 0.021 166.113);
+  --color-fuchsia-50: oklch(29.3% 0.136 325.661);
+  --color-fuchsia-100: oklch(40.1% 0.17 325.612);
+  --color-fuchsia-200: oklch(45.2% 0.211 324.591);
+  --color-fuchsia-700: oklch(83.3% 0.145 321.434);
+  --color-fuchsia-800: oklch(90.3% 0.076 319.62);
+  --color-fuchsia-900: oklch(95.2% 0.037 318.852);
+  --color-fuchsia-950: oklch(97.7% 0.017 320.058);
+  --color-green-50: oklch(26.6% 0.065 152.934);
+  --color-green-100: oklch(39.3% 0.095 152.535);
+  --color-green-200: oklch(44.8% 0.119 151.328);
+  --color-green-700: oklch(87.1% 0.15 154.449);
+  --color-green-800: oklch(92.5% 0.084 155.995);
+  --color-green-900: oklch(96.2% 0.044 156.743);
+  --color-green-950: oklch(98.2% 0.018 155.826);
+  --color-indigo-50: oklch(25.7% 0.09 281.288);
+  --color-indigo-100: oklch(35.9% 0.144 278.697);
+  --color-indigo-200: oklch(39.8% 0.195 277.366);
+  --color-indigo-700: oklch(78.5% 0.115 274.713);
+  --color-indigo-800: oklch(87% 0.065 274.039);
+  --color-indigo-900: oklch(93% 0.034 272.788);
+  --color-indigo-950: oklch(96.2% 0.018 272.314);
+  --color-lime-50: oklch(27.4% 0.072 132.109);
+  --color-lime-100: oklch(40.5% 0.101 131.063);
+  --color-lime-200: oklch(45.3% 0.124 130.933);
+  --color-lime-700: oklch(89.7% 0.196 126.665);
+  --color-lime-800: oklch(93.8% 0.127 124.321);
+  --color-lime-900: oklch(96.7% 0.067 122.328);
+  --color-lime-950: oklch(98.6% 0.031 120.757);
+  --color-orange-50: oklch(26.6% 0.079 36.259);
+  --color-orange-100: oklch(40.8% 0.123 38.172);
+  --color-orange-200: oklch(47% 0.157 37.304);
+  --color-orange-700: oklch(83.7% 0.128 66.29);
+  --color-orange-800: oklch(90.1% 0.076 70.697);
+  --color-orange-900: oklch(95.4% 0.038 75.164);
+  --color-orange-950: oklch(98% 0.016 73.684);
+  --color-pink-50: oklch(28.4% 0.109 3.907);
+  --color-pink-100: oklch(40.8% 0.153 2.432);
+  --color-pink-200: oklch(45.9% 0.187 3.815);
+  --color-pink-700: oklch(82.3% 0.12 346.018);
+  --color-pink-800: oklch(89.9% 0.061 343.231);
+  --color-pink-900: oklch(94.8% 0.028 342.258);
+  --color-pink-950: oklch(97.1% 0.014 343.198);
+  --color-purple-50: oklch(29.1% 0.149 302.717);
+  --color-purple-100: oklch(38.1% 0.176 304.987);
+  --color-purple-200: oklch(43.8% 0.218 303.724);
+  --color-purple-700: oklch(82.7% 0.119 306.383);
+  --color-purple-800: oklch(90.2% 0.063 306.703);
+  --color-purple-900: oklch(94.6% 0.033 307.174);
+  --color-purple-950: oklch(97.7% 0.014 308.299);
+  --color-red-50: oklch(25.8% 0.092 26.042);
+  --color-red-100: oklch(39.6% 0.141 25.723);
+  --color-red-200: oklch(44.4% 0.177 26.899);
+  --color-red-700: oklch(80.8% 0.114 19.571);
+  --color-red-800: oklch(88.5% 0.062 18.334);
+  --color-red-900: oklch(93.6% 0.032 17.717);
+  --color-red-950: oklch(97.1% 0.013 17.38);
+  --color-rose-50: oklch(27.1% 0.105 12.094);
+  --color-rose-100: oklch(41% 0.159 10.272);
+  --color-rose-200: oklch(45.5% 0.188 13.697);
+  --color-rose-700: oklch(81% 0.117 11.638);
+  --color-rose-800: oklch(89.2% 0.058 10.001);
+  --color-rose-900: oklch(94.1% 0.03 12.58);
+  --color-rose-950: oklch(96.9% 0.015 12.422);
+  --color-sky-50: oklch(29.3% 0.066 243.157);
+  --color-sky-100: oklch(39.1% 0.09 240.876);
+  --color-sky-200: oklch(44.3% 0.11 240.79);
+  --color-sky-700: oklch(82.8% 0.111 230.318);
+  --color-sky-800: oklch(90.1% 0.058 230.902);
+  --color-sky-900: oklch(95.1% 0.026 236.824);
+  --color-sky-950: oklch(97.7% 0.013 236.62);
+  --color-teal-50: oklch(27.7% 0.046 192.524);
+  --color-teal-100: oklch(38.6% 0.063 188.416);
+  --color-teal-200: oklch(43.7% 0.078 188.216);
+  --color-teal-700: oklch(85.5% 0.138 181.071);
+  --color-teal-800: oklch(91% 0.096 180.426);
+  --color-teal-900: oklch(95.3% 0.051 180.801);
+  --color-teal-950: oklch(98.4% 0.014 180.72);
+  --color-violet-50: oklch(28.3% 0.141 291.089);
+  --color-violet-100: oklch(38% 0.189 293.745);
+  --color-violet-200: oklch(43.2% 0.232 292.759);
+  --color-violet-700: oklch(81.1% 0.111 293.571);
+  --color-violet-800: oklch(89.4% 0.057 293.283);
+  --color-violet-900: oklch(94.3% 0.029 294.588);
+  --color-violet-950: oklch(96.9% 0.016 293.756);
+  --color-yellow-50: oklch(28.6% 0.066 53.813);
+  --color-yellow-100: oklch(42.1% 0.095 57.708);
+  --color-yellow-200: oklch(47.6% 0.114 61.907);
+  --color-yellow-700: oklch(90.5% 0.182 98.111);
+  --color-yellow-800: oklch(94.5% 0.129 101.54);
+  --color-yellow-900: oklch(97.3% 0.071 103.193);
+  --color-yellow-950: oklch(98.7% 0.026 102.212);
+}
+
+html.dark body { background-color: #0E0F1E; color: #ECEDF7; }
+
+/* Utilities whose colour differs by role (navy is a background AND a text
+   colour). :where() keeps specificity equal to Tailwind's own classes, so
+   hover/focus variants still win, as they do in the day theme. */
+@layer utilities {
+  :where(html.dark) .bg-white { background-color: #171931; }
+  :where(html.dark) .focus\:bg-white:focus { background-color: #171931; }
+  :where(html.dark) .bg-surface { background-color: #0E0F1E; }
+
+  :where(html.dark) .bg-navy { background-color: #3D3F8A; }
+  :where(html.dark) .bg-navy-dark,
+  :where(html.dark) .hover\:bg-navy-dark:hover { background-color: #2E3070; }
+  :where(html.dark) .bg-navy\/5,
+  :where(html.dark) .hover\:bg-navy\/5:hover { background-color: rgb(143 147 242 / 0.08); }
+  :where(html.dark) .bg-navy\/8 { background-color: rgb(143 147 242 / 0.11); }
+  :where(html.dark) .bg-navy\/10,
+  :where(html.dark) .hover\:bg-navy\/10:hover { background-color: rgb(143 147 242 / 0.14); }
+  :where(html.dark) .bg-navy\/15 { background-color: rgb(143 147 242 / 0.19); }
+  :where(html.dark) .bg-navy\/20 { background-color: rgb(143 147 242 / 0.24); }
+
+  :where(html.dark) .text-navy,
+  :where(html.dark) .hover\:text-navy:hover { color: #B7BAFF; }
+  :where(html.dark) .text-navy-dark,
+  :where(html.dark) .hover\:text-navy-dark:hover { color: #D3D5FF; }
+  :where(html.dark) .text-navy\/60 { color: rgb(183 186 255 / 0.7); }
+
+  :where(html.dark) .border-navy,
+  :where(html.dark) .focus\:border-navy:focus { border-color: #8F93F2; }
+  :where(html.dark) .border-navy\/30 { border-color: rgb(143 147 242 / 0.35); }
+  :where(html.dark) .border-navy\/40,
+  :where(html.dark) .focus\:border-navy\/40:focus { border-color: rgb(143 147 242 / 0.45); }
+  :where(html.dark) .border-navy-dark { border-color: #23254A; }
+
+  :where(html.dark) .ring-navy,
+  :where(html.dark) .focus\:ring-navy:focus { --tw-ring-color: #8F93F2; }
+  :where(html.dark) .ring-navy\/40 { --tw-ring-color: rgb(143 147 242 / 0.45); }
+  :where(html.dark) .focus\:ring-navy\/30:focus { --tw-ring-color: rgb(143 147 242 / 0.35); }
+  :where(html.dark) .focus\:ring-navy\/20:focus { --tw-ring-color: rgb(143 147 242 / 0.25); }
+
+  /* Solid button hover that would otherwise turn pale */
+  :where(html.dark) .hover\:bg-green-700:hover { background-color: oklch(52.7% 0.154 150.069); }
+
+  /* The sidebar stays a navy band, a shade deeper than the page cards */
+  :where(html.dark) .app-sidebar { background-color: #12132A; border-color: #23254A; }
+}
+
+html.dark .notes-content h2,
+html.dark .notes-content a { color: #B7BAFF; }
+html.dark .notes-content h3 { color: #DDDEEE; }

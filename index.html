@@ -5,6 +5,14 @@
     <link rel="icon" type="image/png" href="%VITE_ORG_FAVICON_PATH%" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>%VITE_ORG_SHORT_NAME% Board Portal</title>
+    <script>
+      // Apply the saved day/night look before anything paints (see src/lib/theme.ts)
+      try {
+        var t = localStorage.getItem('portal-theme')
+        if (t === 'dark' || (t !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches))
+          document.documentElement.classList.add('dark')
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>
