@@ -5,6 +5,7 @@ import { useCommitteeMembers } from '../hooks/useCommitteeMembers'
 import { useDriveFiles } from '../hooks/useDriveFiles'
 import { getDriveFileUrl } from '../lib/drive'
 import DriveViewer from '../components/DriveViewer'
+import MeetingMaterialsSection from '../components/meetings/MeetingMaterialsSection'
 import BoardRosterChart from '../components/board/BoardRosterChart'
 import { COMMITTEE_ROLE_COLORS, roleLabel } from '../lib/committeeRoles'
 import type { DriveFile } from '../types/database'
@@ -198,6 +199,35 @@ function CommitteeMembersList({ committeeId }: { committeeId: string }) {
 // ---- Documents sub-component ----
 
 function CommitteeDocuments({
+  committeeId,
+  hasDriveFolder,
+  isOfficer,
+}: {
+  committeeId: string
+  hasDriveFolder: boolean
+  isOfficer: boolean
+}) {
+  const { profile } = useAuth()
+  const { data: members } = useCommitteeMembers(committeeId)
+  const isMember = !!profile && members.some((m) => m.profile_id === profile.id)
+
+  return (
+    <div className="space-y-5">
+      <MeetingMaterialsSection
+        meetingId={null}
+        committeeId={committeeId}
+        variant="committee"
+        canAdd={isOfficer || isMember}
+      />
+      <div className="border-t border-gray-100 pt-4">
+        <h3 className="mb-2 text-sm font-semibold text-gray-900">Google Drive folder</h3>
+        <CommitteeDriveFiles committeeId={committeeId} hasDriveFolder={hasDriveFolder} isOfficer={isOfficer} />
+      </div>
+    </div>
+  )
+}
+
+function CommitteeDriveFiles({
   committeeId,
   hasDriveFolder,
   isOfficer,

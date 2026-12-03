@@ -21,9 +21,14 @@ interface MaterialEntry {
 }
 
 interface Props {
-  meetingId: string
+  /** The meeting these materials belong to; null = the committee's standing links. */
+  meetingId: string | null
   /** The meeting's committee, so materials inherit its visibility (null = full board). */
   committeeId: string | null
+  /** 'committee' = links kept on a committee's Documents tab (no meeting). */
+  variant?: 'meeting' | 'committee'
+  /** Show the add button (committee links: members and officers only). */
+  canAdd?: boolean
 }
 
 function formatRelative(iso: string): string {
@@ -31,7 +36,8 @@ function formatRelative(iso: string): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
-export default function MeetingMaterialsSection({ meetingId, committeeId }: Props) {
+export default function MeetingMaterialsSection({ meetingId, committeeId, variant = 'meeting', canAdd = true }: Props) {
+  const isCommittee = variant === 'committee'
   const { profile, isOfficer } = useAuth()
   const [materials, setMaterials] = useState<MaterialEntry[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -59,14 +65,20 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
 
   useEffect(() => {
     setIsLoading(true)
-    supabase
+    let q = supabase
       .from('document_references')
       .select(`
         id, drive_file_id, filename, description, uploaded_by, created_at,
         uploader:profiles!uploaded_by(full_name)
       `)
-      .eq('meeting_id', meetingId) // RLS hides restricted-committee materials from non-members
-      .order('created_at', { ascending: false })
+    // RLS hides restricted-committee materials from non-members
+    if (meetingId) q = q.eq('meeting_id', meetingId)
+    else if (committeeId) q = q.is('meeting_id', null).eq('committee_id', committeeId)
+    else {
+      setIsLoading(false)
+      return
+    }
+    q.order('created_at', { ascending: false })
       .then(({ data, error }) => {
         if (error) setError(error.message)
         else {
@@ -84,7 +96,7 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
         }
         setIsLoading(false)
       })
-  }, [meetingId, refetchCount])
+  }, [meetingId, committeeId, refetchCount])
 
   const refetch = () => setRefetchCount((c) => c + 1)
   // Whose Google Drive each material comes from
@@ -150,7 +162,7 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
   }
 
   async function handleDelete(id: string, name: string) {
-    if (!window.confirm(`Remove "${name}" from this meeting's materials?`)) return
+    if (!window.confirm(`Remove "${name}" from ${isCommittee ? "this committee's links" : "this meeting's materials"}?`)) return
     const { data, error: err } = await supabase
       .from('document_references')
       .delete()
@@ -166,21 +178,36 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
   }
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-6">
-      <div className="flex items-center justify-between">
+    <div className={isCommittee ? '' : 'rounded-xl border border-gray-200 bg-white p-6'}>
+      <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-gray-900">Meeting Materials</h2>
-          <p className="mt-0.5 text-xs text-gray-500">
-            Pre-reads, financial reports, presentations, and other documents for this meeting.
-            Anyone can add. Visible to all board members before, during, and after the meeting.
-          </p>
+          {isCommittee ? (
+            <>
+              <h3 className="text-sm font-semibold text-gray-900">Links</h3>
+              <p className="mt-0.5 text-xs text-gray-500">
+                Websites and Google Drive files for this committee. Visible to committee members and officers.
+              </p>
+            </>
+          ) : (
+            <>
+              <h2 className="text-lg font-semibold text-gray-900">Meeting Materials</h2>
+              <p className="mt-0.5 text-xs text-gray-500">
+                Pre-reads, financial reports, presentations, and other documents for this meeting.
+                Anyone can add. Visible to all board members before, during, and after the meeting.
+              </p>
+            </>
+          )}
         </div>
-        {!showForm && (
+        {!showForm && canAdd && (
           <button
             onClick={() => setShowForm(true)}
-            className="rounded-lg bg-navy px-4 py-2 text-sm font-medium text-white hover:bg-navy-dark"
+            className={
+              isCommittee
+                ? 'shrink-0 rounded-lg bg-navy px-3 py-1.5 text-xs font-medium text-white hover:bg-navy-dark'
+                : 'rounded-lg bg-navy px-4 py-2 text-sm font-medium text-white hover:bg-navy-dark'
+            }
           >
-            + Add Material
+            {isCommittee ? '+ Add Link' : '+ Add Material'}
           </button>
         )}
       </div>
@@ -219,7 +246,7 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
           />
           <div>
             <label htmlFor="material-name" className="block text-sm font-medium text-gray-700">
-              Name shown to the board
+              {isCommittee ? 'Name shown to members' : 'Name shown to the board'}
             </label>
             <input
               id="material-name"
@@ -240,7 +267,7 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
               type="text"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="e.g. Please review before the meeting"
+              placeholder={isCommittee ? 'e.g. Use this to review board candidates' : 'e.g. Please review before the meeting'}
               className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
             />
           </div>
@@ -250,7 +277,7 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
               disabled={saving || !!driveLinkError(url) || !label.trim()}
               className="rounded-lg bg-navy px-3 py-1.5 text-xs font-medium text-white hover:bg-navy-dark disabled:opacity-50"
             >
-              {saving ? 'Adding...' : 'Add to meeting'}
+              {saving ? 'Adding...' : isCommittee ? 'Add to committee' : 'Add to meeting'}
             </button>
             <button
               type="button"
@@ -267,8 +294,10 @@ export default function MeetingMaterialsSection({ meetingId, committeeId }: Prop
       {isLoading ? (
         <p className="mt-4 text-sm text-gray-400">Loading...</p>
       ) : materials.length === 0 ? (
-        <p className="mt-4 text-sm text-gray-400">
-          No materials attached yet. {showForm ? '' : 'Click "+ Add Material" to share something with the board.'}
+        <p className={isCommittee ? 'mt-3 text-sm text-gray-400' : 'mt-4 text-sm text-gray-400'}>
+          {isCommittee
+            ? `No links yet.${showForm || !canAdd ? '' : ' Click "+ Add Link" to add a website or Google Drive file.'}`
+            : `No materials attached yet. ${showForm ? '' : 'Click "+ Add Material" to share something with the board.'}`}
         </p>
       ) : (
         <ul className="mt-4 divide-y divide-gray-100">
