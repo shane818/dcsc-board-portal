@@ -4,6 +4,7 @@ import UpcomingMeetings from './UpcomingMeetings'
 import MyActionItems from './MyActionItems'
 import RecentAnnouncements from './RecentAnnouncements'
 import RecentMessages from './RecentMessages'
+import DisclosureBanner from './DisclosureBanner'
 
 export default function DashboardPage() {
   const { profile } = useAuth()
@@ -18,6 +19,8 @@ export default function DashboardPage() {
           Here's what's happening across your committees
         </p>
       </div>
+
+      <DisclosureBanner />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <UpcomingMeetings />

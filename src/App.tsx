@@ -17,6 +17,8 @@ import BoardResourcesPage from './pages/BoardResourcesPage'
 import DirectoryPage from './pages/DirectoryPage'
 import AdminPage from './pages/AdminPage'
 import MessagesPage from './pages/MessagesPage'
+import DisclosuresPage from './pages/DisclosuresPage'
+import DisclosureDetailPage from './pages/DisclosureDetailPage'
 
 export default function App() {
   return (
@@ -42,6 +44,8 @@ export default function App() {
             <Route path="messages" element={<MessagesPage />} />
             <Route path="resources" element={<BoardResourcesPage />} />
             <Route path="directory" element={<DirectoryPage />} />
+            <Route path="disclosures" element={<DisclosuresPage />} />
+            <Route path="disclosures/:id" element={<DisclosureDetailPage />} />
 
             {/* Officers only */}
             <Route element={<OfficerRoute />}>

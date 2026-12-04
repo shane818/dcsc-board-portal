@@ -443,6 +443,79 @@ export interface MessageWithSender extends Message {
   sender: Pick<Profile, 'id' | 'full_name' | 'avatar_url'> | null
 }
 
+// ---- Conflict-of-interest disclosures ----
+
+export type DisclosureStatus = 'not_started' | 'draft' | 'signed' | 'countersigned'
+
+/** The wording of a disclosure form (stored on each cycle, and copied onto each signed disclosure). */
+export interface DisclosureFormDef {
+  key: string
+  heading: string
+  subheading: string
+  instructions: string
+  item_a: string
+  item_b_intro: string
+  categories: { key: string; label: string }[]
+  occupation_label: string | null
+  attestation: string
+  countersign_label: string
+}
+
+export interface DisclosureCycle {
+  id: string
+  title: string
+  entity_name: string
+  policy_url: string | null
+  form: DisclosureFormDef
+  opens_on: string
+  due_on: string
+  reviewer_ids: string[]
+  created_by: string | null
+  created_at: string
+}
+
+export interface ConflictDisclosure {
+  id: string
+  cycle_id: string
+  profile_id: string | null
+  filer_name: string
+  filer_email: string | null
+  version: number
+  status: DisclosureStatus
+  has_conflicts: boolean | null
+  answers: Record<string, string>
+  prefilled_from: string | null
+  form_snapshot: { title: string; entity_name: string; policy_url: string | null; form: DisclosureFormDef } | null
+  signed_name: string | null
+  signature: string | null
+  signed_at: string | null
+  countersigned_by: string | null
+  countersign_name: string | null
+  countersign_title: string | null
+  countersign_signature: string | null
+  countersigned_at: string | null
+  review_notes: string | null
+  reminded_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+/** One row of disclosure_tracker(): latest version per person. */
+export interface DisclosureTrackerRow {
+  disclosure_id: string
+  profile_id: string | null
+  filer_name: string
+  filer_email: string | null
+  version: number
+  status: DisclosureStatus
+  signed_at: string | null
+  countersigned_at: string | null
+  countersign_name: string | null
+  /** Only returned to reviewers, and only once signed. */
+  has_conflicts: boolean | null
+  reminded_at: string | null
+}
+
 // ---- Helpers ----
 
 const OFFICER_ROLES: ReadonlySet<string> = new Set<string>([

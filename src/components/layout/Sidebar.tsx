@@ -12,6 +12,7 @@ const navItems = [
   { to: '/announcements', label: 'Announcements', icon: '📢' },
   { to: '/messages', label: 'Messages', icon: '💬' },
   { to: '/resources', label: 'Board Resources', icon: '📚' },
+  { to: '/disclosures', label: 'Disclosures', icon: '📝' },
 ]
 
 interface SidebarProps {
