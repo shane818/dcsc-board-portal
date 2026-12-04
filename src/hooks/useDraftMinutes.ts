@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase'
 export interface DraftMinutesSummary {
   id: string
   meeting_id: string
+  committee_id: string | null
   meeting_title: string
   meeting_date: string
   status: 'draft' | 'approved'
@@ -27,7 +28,7 @@ export function useDraftMinutes(excludeMeetingId?: string): UseDraftMinutesResul
     setIsLoading(true)
     supabase
       .from('meeting_minutes')
-      .select('id, meeting_id, status, meeting:meetings!meeting_id(title, meeting_date)')
+      .select('id, meeting_id, status, meeting:meetings!meeting_id(title, meeting_date, committee_id)')
       .eq('status', 'draft')
       .then(({ data: rows, error: err }) => {
         if (err) {
@@ -39,6 +40,7 @@ export function useDraftMinutes(excludeMeetingId?: string): UseDraftMinutesResul
           .map((r: any) => ({
             id: r.id,
             meeting_id: r.meeting_id,
+            committee_id: r.meeting?.committee_id ?? null,
             meeting_title: r.meeting?.title ?? 'Untitled meeting',
             meeting_date: r.meeting?.meeting_date ?? '',
             status: r.status,

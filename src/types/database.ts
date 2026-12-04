@@ -97,6 +97,10 @@ export interface Meeting {
   meeting_format: MeetingFormat | null
   adjourned_at: string | null
   minute_taker_id: string | null
+  /** Scheduled end (optional); calendar invites fall back to the agenda's length. */
+  ends_at: string | null
+  /** Zoom / Google Meet / Teams link for virtual or hybrid meetings. */
+  video_url: string | null
   created_by: string | null
   created_at: string
 }

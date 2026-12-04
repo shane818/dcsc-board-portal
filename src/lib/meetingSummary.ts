@@ -49,12 +49,13 @@ export function buildMeetingSummary(
 
   // Location line (if provided)
   if (meeting.location) {
-    if (meeting.meeting_format === 'virtual') {
+    if (meeting.meeting_format === 'virtual' && !meeting.video_url) {
       lines.push(`Join link / details: ${meeting.location}`)
     } else {
       lines.push(`Location: ${meeting.location}`)
     }
   }
+  if (meeting.video_url) lines.push(`Join the video call: ${meeting.video_url}`)
   lines.push('')
 
   // Agenda summary

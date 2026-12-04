@@ -76,6 +76,15 @@ function formatMeetingDate(dateStr: string): string {
   })
 }
 
+function formatTimeOnly(dateStr: string): string {
+  return new Date(dateStr).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+}
+
+/** Calendar location + details that include the video link. */
+function calendarWhere(meeting: { location: string | null; video_url: string | null }): string | null {
+  return meeting.location || meeting.video_url || null
+}
+
 function formatDate(dateStr: string): string {
   return new Date(dateStr).toLocaleDateString('en-US', {
     month: 'short',
@@ -89,8 +98,8 @@ function formatDate(dateStr: string): string {
 /** Build a Google Calendar "create event" URL pre-filled with meeting details.
  *  Opens in a new tab — user creates the event from their own Google account. */
 /**
- * How long the calendar event should run: the agenda's total when every item has
- * a duration (rounded up to 15 minutes), otherwise one hour.
+ * How long the calendar event should run: the scheduled end time if set, else the
+ * agenda's total when every item has a duration (rounded up to 15 minutes), else one hour.
  */
 function scrollToSection(id: string) {
   // After the next paint, so a form that just opened is included
@@ -99,7 +108,14 @@ function scrollToSection(id: string) {
   )
 }
 
-function meetingLengthMinutes(items: { duration_minutes: number | null }[]): number {
+function meetingLengthMinutes(
+  items: { duration_minutes: number | null }[],
+  meeting?: { meeting_date: string; ends_at: string | null } | null
+): number {
+  if (meeting?.ends_at) {
+    const mins = Math.round((new Date(meeting.ends_at).getTime() - new Date(meeting.meeting_date).getTime()) / 60000)
+    if (mins > 0) return mins
+  }
   if (items.length === 0 || items.some((i) => !i.duration_minutes)) return 60
   const total = items.reduce((sum, i) => sum + (i.duration_minutes ?? 0), 0)
   return Math.max(30, Math.ceil(total / 15) * 15)
@@ -168,14 +184,20 @@ export default function MeetingDetailPage() {
     if (!meeting) return
     const start = new Date(meeting.meeting_date)
     const meetingUrl = `${window.location.origin}/meetings/${meeting.id}`
-    const details = [meeting.description, `Agenda and materials: ${meetingUrl}`].filter(Boolean).join('\n\n')
+    const details = [
+      meeting.description,
+      meeting.video_url ? `Join the video call: ${meeting.video_url}` : null,
+      `Agenda and materials: ${meetingUrl}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n')
     const ics = buildIcs(
       {
         uid: `${meeting.id}@${window.location.hostname}`,
         title: meeting.title,
         start,
-        end: new Date(start.getTime() + meetingLengthMinutes(agendaItems) * 60 * 1000),
-        location: meeting.location,
+        end: new Date(start.getTime() + meetingLengthMinutes(agendaItems, meeting) * 60 * 1000),
+        location: calendarWhere(meeting),
         description: details,
         url: meetingUrl,
         cancelled: meeting.status === 'cancelled',
@@ -998,11 +1020,22 @@ export default function MeetingDetailPage() {
             <h1 className="text-2xl font-bold text-gray-900">{meeting.title}</h1>
             <p className="mt-1 text-sm text-gray-500">
               {formatMeetingDate(meeting.meeting_date)}
+              {meeting.ends_at && <>–{formatTimeOnly(meeting.ends_at)}</>}
               {meeting.location && <> &middot; {meeting.location}</>}
               {' '}&middot; {meeting.committee?.name ?? 'Full Board'}
             </p>
             {meeting.description && (
               <p className="mt-2 text-sm text-gray-600">{meeting.description}</p>
+            )}
+            {meeting.video_url && meeting.status !== 'cancelled' && (
+              <a
+                href={meeting.video_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700"
+              >
+                🎥 Join video call ↗
+              </a>
             )}
           </div>
           {needsWrapUp(meeting) ? (
@@ -1099,9 +1132,11 @@ export default function MeetingDetailPage() {
               href={buildGoogleCalendarUrl(
                 meeting.title,
                 meeting.meeting_date,
-                meetingLengthMinutes(agendaItems),
-                meeting.location,
-                meeting.description,
+                meetingLengthMinutes(agendaItems, meeting),
+                calendarWhere(meeting),
+                [meeting.description, meeting.video_url ? `Join the video call: ${meeting.video_url}` : null]
+                  .filter(Boolean)
+                  .join('\n\n') || null,
                 calendarInviteEmails
               )}
               target="_blank"
