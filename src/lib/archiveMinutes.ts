@@ -1,3 +1,5 @@
+import { org } from '../config/org'
+
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL
 const FUNCTIONS_BASE = `${SUPABASE_URL}/functions/v1/archive-minutes`
 
@@ -27,7 +29,8 @@ export async function archiveMinutes(
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify(params),
+    // The PDF shows the organization's logo above the title (needs a public https link)
+    body: JSON.stringify({ ...params, logoUrl: new URL(org.logoPath, window.location.origin).href }),
   })
 
   const data = await res.json()

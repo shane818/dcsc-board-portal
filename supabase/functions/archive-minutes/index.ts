@@ -133,39 +133,83 @@ function renderInline(text: string): string {
   return out;
 }
 
-function markdownToHtml(markdown: string): string {
-  const lines = markdown.split("\n");
+/**
+ * Renders minutes in the club's approved format (see the October 28 and
+ * November 18, 2025 minutes): the logo, then the title block centered and bold
+ * (the "# " line plus the lines directly under it), plain bold section
+ * headings, and lines that sit together (e.g. Moved by / Seconded by / result)
+ * kept together as one paragraph. Inline styles, because Google Docs' HTML
+ * import ignores most stylesheet rules.
+ */
+function markdownToHtml(markdown: string, logoUrl: string | null): string {
+  const FONT = "font-family:Arial,Helvetica,sans-serif;color:#000000;";
+  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
   const out: string[] = [];
+  let i = 0;
 
-  for (const raw of lines) {
-    const line = raw.trimEnd();
-    if (line.length === 0) {
-      out.push("");
-      continue;
+  // Title block
+  while (i < lines.length && lines[i].trim() === "") i++;
+  if (i < lines.length && lines[i].startsWith("# ")) {
+    if (logoUrl) {
+      out.push(`<p style="text-align:center;margin:0 0 10pt 0"><img src="${escapeHtml(logoUrl)}" alt="" height="110"></p>`);
     }
-    if (line.startsWith("# ")) {
-      out.push(`<h1>${renderInline(line.slice(2))}</h1>`);
-    } else if (line.startsWith("## ")) {
-      out.push(`<h2>${renderInline(line.slice(3))}</h2>`);
-    } else if (line.startsWith("### ")) {
-      out.push(`<h3>${renderInline(line.slice(4))}</h3>`);
-    } else if (line.startsWith("- ")) {
-      out.push(`<li>${renderInline(line.slice(2))}</li>`);
-    } else {
-      out.push(`<p>${renderInline(line)}</p>`);
+    const title: string[] = [lines[i].slice(2)];
+    i++;
+    while (i < lines.length && lines[i].trim() !== "" && !lines[i].startsWith("#")) {
+      title.push(lines[i].trim().replace(/^\*\*(.*)\*\*$/, "$1"));
+      i++;
     }
+    for (const t of title) {
+      out.push(`<p style="${FONT}text-align:center;font-size:14pt;font-weight:bold;margin:0 0 12pt 0">${renderInline(t)}</p>`);
+    }
+    out.push(`<p style="margin:0 0 6pt 0">&nbsp;</p>`);
   }
 
-  return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
-    body { font-family: Arial, Helvetica, sans-serif; font-size: 11pt; line-height: 1.6; color: #1a1a2e; }
-    h1 { font-family: Georgia, 'Times New Roman', serif; font-size: 20pt; font-weight: bold; color: #2B2D6B; margin-bottom: 4pt; }
-    h2 { font-family: Georgia, 'Times New Roman', serif; font-size: 13pt; font-weight: bold; color: #2B2D6B; margin-top: 18pt; margin-bottom: 4pt; border-bottom: 1pt solid #d1d5db; padding-bottom: 2pt; }
-    h3 { font-family: Arial, Helvetica, sans-serif; font-size: 11pt; font-weight: bold; color: #374151; margin-top: 12pt; margin-bottom: 2pt; }
-    p { margin: 4pt 0; }
-    li { margin: 2pt 0; }
-    strong { font-weight: 600; }
-    em { font-style: italic; color: #6b7280; }
-  </style></head><body>${out.join("\n")}</body></html>`;
+  let para: string[] = [];
+  let list: string[] = [];
+  const flushPara = () => {
+    if (para.length) out.push(`<p style="${FONT}font-size:11pt;line-height:1.35;margin:0 0 10pt 0">${para.join("<br>")}</p>`);
+    para = [];
+  };
+  const flushList = () => {
+    if (list.length) out.push(`<ul style="${FONT}font-size:11pt;margin:0 0 10pt 0">${list.join("")}</ul>`);
+    list = [];
+  };
+
+  for (; i < lines.length; i++) {
+    const line = lines[i].trimEnd();
+    if (line.trim() === "") {
+      flushPara();
+      flushList();
+    } else if (/^#{1,3} /.test(line)) {
+      flushPara();
+      flushList();
+      const level = line.indexOf(" ");
+      const size = level === 1 ? "13pt" : level === 2 ? "11.5pt" : "11pt";
+      out.push(`<p style="${FONT}font-size:${size};font-weight:bold;margin:14pt 0 6pt 0">${renderInline(line.slice(level + 1))}</p>`);
+    } else if (line.startsWith("- ")) {
+      flushPara();
+      list.push(`<li>${renderInline(line.slice(2))}</li>`);
+    } else {
+      flushList();
+      para.push(renderInline(line));
+    }
+  }
+  flushPara();
+  flushList();
+
+  return `<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body style="${FONT}">${out.join("\n")}</body></html>`;
+}
+
+/** Only an https image link may be embedded (Drive fetches it during conversion). */
+function safeLogoUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" && /\.(png|jpe?g|gif|svg)$/i.test(u.pathname) ? u.href : null;
+  } catch {
+    return null;
+  }
 }
 
 // ---------------- Drive API helpers ----------------
@@ -336,6 +380,7 @@ interface ArchivePayload {
   meetingTitle: string;
   meetingDate: string; // ISO
   markdown: string;
+  logoUrl?: string; // https link to the organization's logo, shown above the title
 }
 
 Deno.serve(async (req: Request): Promise<Response> => {
@@ -384,7 +429,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   let docId: string | undefined;
   try {
     const token = await getGoogleAccessToken();
-    const html = markdownToHtml(payload.markdown);
+    const html = markdownToHtml(payload.markdown, safeLogoUrl(payload.logoUrl));
     const filename = formatFilename(payload.meetingTitle, payload.meetingDate);
     const docFilename = filename.replace(/\.pdf$/, ""); // Doc has no extension
 

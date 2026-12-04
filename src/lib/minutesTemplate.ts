@@ -39,15 +39,23 @@ function joinNames(names: string[]): string {
 }
 
 // ----- Pure formatting helpers -----
+//
+// The output follows the club's approved minutes format (e.g. the October 28
+// and November 18, 2025 minutes): a centered title block, "Attendance",
+// "Call to Order", one section per agenda item, motions as
+//   **Motion:** <what>
+//   Moved by <name>
+//   Seconded by <name>
+//   Motion carried unanimously (N votes in favor)
+// and "Meeting Adjourned". The archive-minutes function renders the title
+// block (the "# " line and the bold lines right under it) centered under the logo.
 
+/** "Tuesday November 18, 2025" (no comma after the weekday, as in the approved minutes) */
 function formatLongDate(iso: string): string {
   const d = new Date(iso)
-  return d.toLocaleDateString('en-US', {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric',
-  })
+  const weekday = d.toLocaleDateString('en-US', { weekday: 'long' })
+  const rest = d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
+  return `${weekday} ${rest}`
 }
 
 function formatShortDate(iso: string): string {
@@ -59,22 +67,13 @@ function formatShortDate(iso: string): string {
   })
 }
 
+/** "7:03 pm" */
 function formatTime(iso: string): string {
   return new Date(iso).toLocaleTimeString('en-US', {
     hour: 'numeric',
     minute: '2-digit',
     hour12: true,
   }).toLowerCase()
-}
-
-const FORMAT_LABELS: Record<MeetingFormat, string> = {
-  in_person: 'In-Person',
-  virtual: 'Virtual',
-  hybrid: 'Hybrid',
-}
-
-function namesList(items: { name: string }[]): string {
-  return items.map((i) => i.name).join(', ') || 'None'
 }
 
 function attendeeName(a: MeetingAttendeeWithProfile): { name: string; isGuest: boolean } {
@@ -86,81 +85,67 @@ function attendeeName(a: MeetingAttendeeWithProfile): { name: string; isGuest: b
   return { name: a.profile?.full_name ?? 'Unknown', isGuest: false }
 }
 
-function motionLanguage(
-  motion: AgendaItemMotion | undefined,
-  profilesById: Map<string, Profile>
-): string {
-  if (!motion) return ''
+/** "In-Person", "Online" or "In-Person/Online", from who actually attended how. */
+function formatLabel(meeting: Meeting, attendees: MeetingAttendeeWithProfile[]): string {
+  const inPerson = attendees.some((a) => a.attendance_mode === 'in_person')
+  const online = attendees.some((a) => a.attendance_mode === 'virtual')
+  if (inPerson && online) return 'In-Person/Online'
+  if (online) return 'Online'
+  if (inPerson) return 'In-Person'
+  const byFormat: Record<MeetingFormat, string> = { in_person: 'In-Person', virtual: 'Online', hybrid: 'In-Person/Online' }
+  return meeting.meeting_format ? byFormat[meeting.meeting_format] : 'In-Person'
+}
 
-  const mover = motion.motion_by ? profilesById.get(motion.motion_by)?.full_name ?? 'Unknown' : 'Unknown'
-  const seconder = motion.seconded_by ? profilesById.get(motion.seconded_by)?.full_name ?? 'Unknown' : 'Unknown'
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? '' : 's'}`
+}
 
-  const motionDesc = motion.notes?.trim() || 'approve the proposal'
+/** The motion block: what was moved, who moved and seconded it, and the result. */
+function motionBlock(
+  motion: AgendaItemMotion,
+  fallbackSubject: string,
+  profilesById: Map<string, Profile>,
+  label = 'Motion'
+): string[] {
+  const who = (id: string | null | undefined) => (id ? profilesById.get(id)?.full_name ?? '[Member name]' : '[Member name]')
+  const what = motion.notes?.trim() || `Approve the ${fallbackSubject}`
 
-  let result = ''
+  const yes = motion.yes_count ?? 0
+  const no = motion.no_count ?? 0
+  const abstain = motion.abstain_count ?? 0
+  const tally = `${plural(yes, 'vote')} in favor, ${no} opposed, ${plural(abstain, 'abstention')}`
+  let result: string
   if (motion.result === 'carried') {
-    const yes = motion.yes_count ?? 0
-    const no = motion.no_count ?? 0
-    const abstain = motion.abstain_count ?? 0
     if (no === 0 && abstain === 0) {
-      result = 'The motion was carried unanimously.'
+      result = yes > 0 ? `Motion carried unanimously (${plural(yes, 'vote')} in favor)` : 'Motion carried unanimously'
     } else {
-      const parts = [`${yes} in favor`]
-      if (no > 0) parts.push(`${no} against`)
-      if (abstain > 0) parts.push(`${abstain} abstaining`)
-      result = `The motion was carried (${parts.join('; ')}).`
+      result = `Motion carried (${tally})`
     }
   } else if (motion.result === 'failed') {
-    const yes = motion.yes_count ?? 0
-    const no = motion.no_count ?? 0
-    result = `The motion failed (${yes} in favor; ${no} against).`
+    result = `Motion failed (${tally})`
   } else if (motion.result === 'tabled') {
-    result = 'The motion was tabled.'
+    result = 'Motion tabled'
   } else {
-    result = '[Result pending]'
+    result = '[Result of vote]'
   }
 
-  return `A motion to ${motionDesc} was made by ${mover} and seconded by ${seconder}. ${result}`
+  return [`**${label}:** ${what}`, '', `Moved by ${who(motion.motion_by)}`, `Seconded by ${who(motion.seconded_by)}`, result]
 }
 
 // ----- Agenda item placeholder generator -----
 
-/** Builds a natural-language sentence for an agenda item that has no description.
- *  Reads common keywords in the title to choose the right verb phrase.
- *  `presenterName` is a pre-joined string of one or more presenters, or null. */
+/** A plain starting sentence for an agenda item that has no description, for
+ *  the minute-taker to replace with what happened. */
 function buildAgendaPlaceholder(presenterName: string | null, title: string): string {
-  // Determine verb phrase from title keywords
-  let verbPhrase: string
-
-  if (/financials?|financial (report|update|review)|budget|revenue|expense/i.test(title)) {
-    verbPhrase = 'presented the financials'
-  } else if (/\bupdate\b/i.test(title)) {
-    verbPhrase = `provided an update on ${title.replace(/update/i, '').replace(/\s+/g, ' ').trim() || title}`
-  } else if (/\breport\b/i.test(title)) {
-    verbPhrase = `presented the ${title}`
-  } else if (/\bstrategic plan|strategy\b/i.test(title)) {
-    verbPhrase = `presented recommendations on ${title}`
-  } else if (/\bbylaw|policy|governance\b/i.test(title)) {
-    verbPhrase = `reviewed proposed changes to ${title}`
-  } else if (/\belection|nomination|officer\b/i.test(title)) {
-    verbPhrase = `presented the slate of nominees for ${title}`
-  } else if (/\bapproval of minutes\b/i.test(title)) {
-    verbPhrase = 'presented the minutes for approval'
-  } else if (/\bcommittee\b/i.test(title)) {
-    verbPhrase = `provided a committee update on ${title}`
-  } else if (/\boperations?\b/i.test(title)) {
-    verbPhrase = `provided an update on ${title}`
-  } else {
-    verbPhrase = `presented on ${title}`
+  if (/executive session/i.test(title)) {
+    return `The board entered Executive Session at [time] and management was excused.`
   }
-
-  // Build the sentence
-  if (presenterName) {
-    return `${presenterName} ${verbPhrase}.`
-  } else {
-    // Capitalize first letter
-    return `${verbPhrase.charAt(0).toUpperCase()}${verbPhrase.slice(1)}.`
+  if (/approval of minutes/i.test(title)) {
+    return presenterName ? `${presenterName} presented the minutes for approval.` : 'The minutes were presented for approval.'
   }
+  if (!presenterName) return `${title}: [summary of the discussion].`
+  if (/\bupdate\b/i.test(title)) return `${presenterName} provided the ${title}. [Summary]`
+  return `${presenterName} presented the ${title}. [Summary]`
 }
 
 // ----- Main template generator -----
@@ -178,94 +163,78 @@ export function generateMinutesMarkdown(input: TemplateInput): string {
     chairProfile,
   } = input
 
-  // Split attendees by category and mode
   const boardAttendees = attendees.filter((a) => a.attendee_category === 'board_member')
-  const staffAttendees = attendees.filter(
-    (a) => a.attendee_category === 'staff' && a.attendance_mode !== 'absent'
-  )
-  const guestAttendees = attendees.filter((a) => a.attendee_category === 'guest')
+  const staffAttendees = attendees.filter((a) => a.attendee_category === 'staff' && a.attendance_mode !== 'absent')
+  const guestAttendees = attendees.filter((a) => a.attendee_category === 'guest' && a.attendance_mode !== 'absent')
 
-  const boardInPerson = boardAttendees
-    .filter((a) => a.attendance_mode === 'in_person')
-    .map(attendeeName)
-  const boardOnline = boardAttendees
-    .filter((a) => a.attendance_mode === 'virtual')
-    .map(attendeeName)
-  const boardAbsent = boardAttendees
-    .filter((a) => a.attendance_mode === 'absent')
-    .map(attendeeName)
-
-  const staffNames = staffAttendees.map(attendeeName)
-  const guestNames = guestAttendees.map(attendeeName)
+  const names = (list: MeetingAttendeeWithProfile[]) => list.map((a) => attendeeName(a).name)
+  const boardInPerson = names(boardAttendees.filter((a) => a.attendance_mode === 'in_person'))
+  const boardOnline = names(boardAttendees.filter((a) => a.attendance_mode === 'virtual'))
+  const boardAbsent = names(boardAttendees.filter((a) => a.attendance_mode === 'absent'))
+  const staffNames = names(staffAttendees)
+  const guestNames = names(guestAttendees)
 
   const lines: string[] = []
 
-  // ---- Header ----
+  // ---- Title block (centered in the PDF) ----
   lines.push('# Board Meeting Minutes')
-  lines.push('')
-  lines.push(`**Date:** ${formatLongDate(meeting.meeting_date)}`)
-  lines.push(`**Start Time:** ${formatTime(meeting.meeting_date)}`)
-  if (meeting.meeting_format) {
-    lines.push(`**Format:** ${FORMAT_LABELS[meeting.meeting_format]}`)
-  }
-  if (meeting.location) {
-    lines.push(`**Location:** ${meeting.location}`)
-  }
+  lines.push(`**Date: ${formatLongDate(meeting.meeting_date)}**`)
+  lines.push(`**Start Time: ${formatTime(meeting.meeting_date)}**`)
+  lines.push(`**${formatLabel(meeting, attendees)}**`)
   lines.push('')
 
   // ---- Attendance ----
   lines.push('## Attendance')
   lines.push('')
-  lines.push('**Board Members Present**')
-  lines.push('')
   if (boardInPerson.length > 0) {
-    lines.push(`In-Person: ${namesList(boardInPerson)}`)
+    lines.push('**Board Members Present (In-person):**')
+    lines.push(boardInPerson.join(', '))
     lines.push('')
   }
   if (boardOnline.length > 0) {
-    lines.push(`Online: ${namesList(boardOnline)}`)
+    lines.push('**Board Members Present (Online):**')
+    lines.push(boardOnline.join(', '))
     lines.push('')
   }
   if (boardAbsent.length > 0) {
-    lines.push(`(Not present: ${namesList(boardAbsent)})`)
+    lines.push(`(Not present: ${joinNames(boardAbsent)})`)
     lines.push('')
   }
   if (staffNames.length > 0) {
-    lines.push('**Staff Members:**')
-    lines.push('')
-    lines.push(namesList(staffNames))
+    lines.push('**Staff Present:**')
+    lines.push(staffNames.join(', '))
     lines.push('')
   }
   if (guestNames.length > 0) {
-    lines.push('**Guests:**')
-    lines.push('')
-    lines.push(namesList(guestNames))
+    lines.push('**Guests Present:**')
+    lines.push(guestNames.join(', '))
     lines.push('')
   }
 
   // ---- Call to Order ----
   const chairName = chairProfile?.full_name ?? '[Chair name]'
-  lines.push(
-    `Chair ${chairName} called the meeting to order at ${formatTime(meeting.meeting_date)} with a quorum present.`
-  )
+  lines.push('## Call to Order')
+  lines.push('')
+  lines.push(`The meeting was called to order at ${formatTime(meeting.meeting_date)} by Chair ${chairName} with a quorum present.`)
   lines.push('')
 
-  // ---- Approval of Prior Minutes ----
-  if (pendingMinutes.length > 0) {
+  // ---- Approval of prior minutes (when this meeting is reviewing drafts) ----
+  const sortedAgenda = [...agendaItems].sort((a, b) => a.order_position - b.order_position)
+  const minutesItem = sortedAgenda.find((i) => /approval of minutes/i.test(i.title))
+  if (pendingMinutes.length > 0 && !minutesItem) {
     lines.push('## Approval of Minutes')
     lines.push('')
     for (const pm of pendingMinutes) {
-      lines.push(`### ${pm.meeting_title} — ${formatShortDate(pm.meeting_date)}`)
+      lines.push(`**Motion:** Approve meeting minutes from ${formatShortDate(pm.meeting_date)}`)
       lines.push('')
-      lines.push(
-        `A motion to approve the meeting minutes from ${formatShortDate(pm.meeting_date)} was made by [Member name] and seconded by [Member name]. The motion was carried unanimously.`
-      )
+      lines.push('Moved by [Member name]')
+      lines.push('Seconded by [Member name]')
+      lines.push('Motion carried unanimously ([#] votes in favor)')
       lines.push('')
     }
   }
 
   // ---- Agenda Items ----
-  const sortedAgenda = [...agendaItems].sort((a, b) => a.order_position - b.order_position)
   for (const item of sortedAgenda) {
     lines.push(`## ${item.title}`)
     lines.push('')
@@ -279,28 +248,27 @@ export function generateMinutesMarkdown(input: TemplateInput): string {
     const presenterName = presenterNames.length > 0 ? joinNames(presenterNames) : null
 
     if (item.description?.trim()) {
-      // Use the actual description entered on the agenda item
-      if (presenterName) {
-        lines.push(`${presenterName} presented ${item.description.trim()}`)
-      } else {
-        lines.push(item.description.trim())
-      }
-      lines.push('')
+      lines.push(item.description.trim())
     } else {
-      // Generate a natural-language placeholder from the presenter(s) + title
       lines.push(buildAgendaPlaceholder(presenterName, item.title))
-      lines.push('')
     }
+    lines.push('')
+
+    // Approval of minutes: name the minutes being approved
+    const subject =
+      item === minutesItem && pendingMinutes.length > 0
+        ? `meeting minutes from ${joinNames(pendingMinutes.map((pm) => formatShortDate(pm.meeting_date)))}`
+        : item.title
 
     const motion = motionsByAgendaItem[item.id]
     if (motion) {
-      lines.push(motionLanguage(motion, profilesById))
+      lines.push(...motionBlock(motion, subject, profilesById))
       lines.push('')
     }
 
     const committeeMotion = committeeMotionsByAgendaItem[item.id]
     if (committeeMotion) {
-      lines.push(`Committee approval: ${motionLanguage(committeeMotion, profilesById)}`)
+      lines.push(...motionBlock(committeeMotion, subject, profilesById, 'Committee motion'))
       lines.push('')
     }
   }
@@ -308,11 +276,7 @@ export function generateMinutesMarkdown(input: TemplateInput): string {
   // ---- Adjournment ----
   lines.push('## Meeting Adjourned')
   lines.push('')
-  if (meeting.adjourned_at) {
-    lines.push(`The meeting adjourned at ${formatTime(meeting.adjourned_at)}.`)
-  } else {
-    lines.push('The meeting adjourned at [time].')
-  }
+  lines.push(`The meeting adjourned at ${meeting.adjourned_at ? formatTime(meeting.adjourned_at) : '[time]'}.`)
 
   return lines.join('\n')
 }
