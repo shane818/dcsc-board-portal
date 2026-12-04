@@ -9,8 +9,8 @@ export default function LoginPage() {
 
   if (isLoading) {
     return (
-      <div className="flex h-screen items-center justify-center bg-navy">
-        <div className="text-white/60">Loading...</div>
+      <div className="flex h-screen items-center justify-center bg-surface">
+        <div className="text-gray-400">Loading...</div>
       </div>
     )
   }
@@ -21,8 +21,8 @@ export default function LoginPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-surface">
-      {/* Navy branded header */}
-      <div className="bg-navy px-6 py-16 text-center">
+      {/* Branded header, on the same background as the rest of the page */}
+      <div className="px-6 pt-16 pb-2 text-center">
         <div className="mx-auto max-w-sm">
           <div className="mb-4">
             <img
@@ -35,11 +35,11 @@ export default function LoginPage() {
               }
             />
           </div>
-          <h1 className="text-3xl font-bold text-white">{org.shortName} Board Portal</h1>
-          <p className="mt-2 text-sm text-white/60">
+          <h1 className="text-3xl font-bold text-gray-900">{org.shortName} Board Portal</h1>
+          <p className="mt-2 text-sm text-gray-500">
             {org.tagline}
           </p>
-          <p className="mt-1 text-xs text-white/40">
+          <p className="mt-1 text-xs text-gray-400">
             For board members and staff · Est. {org.founded}
           </p>
         </div>
