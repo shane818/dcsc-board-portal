@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { Fragment, useState, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import DriveViewer from '../components/DriveViewer'
@@ -35,6 +35,7 @@ import { useMeetingNotes } from '../hooks/useMeetingNotes'
 import { useAutosave, autosaveLabel } from '../hooks/useAutosave'
 import { needsWrapUp } from '../lib/meetingTiming'
 import MeetingReadinessCard from '../components/meetings/MeetingReadinessCard'
+import MenuButton from '../components/MenuButton'
 import { useNavigate } from 'react-router-dom'
 import type { AgendaItemStatus, ActionItemPriority, MeetingStatus } from '../types/database'
 
@@ -101,6 +102,24 @@ function formatDate(dateStr: string): string {
  * How long the calendar event should run: the scheduled end time if set, else the
  * agenda's total when every item has a duration (rounded up to 15 minutes), else one hour.
  */
+type SectionKey =
+  | 'readiness'
+  | 'attendance'
+  | 'materials'
+  | 'pendingMinutes'
+  | 'agenda'
+  | 'presentation'
+  | 'actions'
+  | 'minutes'
+  | 'notes'
+
+/** before = being prepared; during = in progress; after = held (or its day has passed). */
+function meetingStage(m: { status: string; meeting_date: string }): 'before' | 'during' | 'after' {
+  if (m.status === 'in_progress' && !needsWrapUp(m)) return 'during'
+  if (m.status === 'completed' || needsWrapUp(m)) return 'after'
+  return 'before'
+}
+
 function scrollToSection(id: string) {
   // After the next paint, so a form that just opened is included
   window.requestAnimationFrame(() =>
@@ -998,191 +1017,11 @@ export default function MeetingDetailPage() {
     )
   }
 
-  return (
-    <div className="space-y-6">
-      {/* Section error banner */}
-      {sectionError && (
-        <div className="flex items-center justify-between rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          <span>{sectionError}</span>
-          <button onClick={() => setSectionError(null)} className="ml-4 font-medium hover:text-red-900">
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {/* Meeting Header */}
-      <div>
-        <Link to="/meetings" className="text-sm text-navy hover:text-navy-dark">
-          &larr; Back to Meetings
-        </Link>
-        <div className="mt-2 flex flex-wrap items-start justify-between gap-2">
-          <div className="flex-1 min-w-0">
-            <h1 className="text-2xl font-bold text-gray-900">{meeting.title}</h1>
-            <p className="mt-1 text-sm text-gray-500">
-              {formatMeetingDate(meeting.meeting_date)}
-              {meeting.ends_at && <>–{formatTimeOnly(meeting.ends_at)}</>}
-              {meeting.location && <> &middot; {meeting.location}</>}
-              {' '}&middot; {meeting.committee?.name ?? 'Full Board'}
-            </p>
-            {meeting.description && (
-              <p className="mt-2 text-sm text-gray-600">{meeting.description}</p>
-            )}
-            {meeting.video_url && (meeting.status === 'scheduled' || meeting.status === 'in_progress') && (
-              <a
-                href={meeting.video_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700"
-              >
-                🎥 Join video call ↗
-              </a>
-            )}
-          </div>
-          {needsWrapUp(meeting) ? (
-            <span className="shrink-0 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
-              Needs wrap-up
-            </span>
-          ) : (
-            <span
-              className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${meetingStatusColors[meeting.status]}`}
-            >
-              {meeting.status.replace('_', ' ')}
-            </span>
-          )}
-        </div>
-
-        {needsWrapUp(meeting) && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            <span>
-              This meeting's date has passed, but it was never ended, so it still shows as{' '}
-              {meeting.status === 'in_progress' ? 'in progress' : 'scheduled'}.
-              {canEdit ? ' Mark it completed if it took place, or cancel it if it didn\'t.' : ''}
-            </span>
-            {canEdit && (
-              <button
-                onClick={() => updateMeetingStatus('completed')}
-                className="shrink-0 rounded-lg bg-navy px-3 py-1.5 text-xs font-medium text-white hover:bg-navy-dark"
-              >
-                Mark as completed
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Action buttons */}
-        <div className="mt-4 flex flex-wrap gap-2">
-          {canEdit && (
-            <Link
-              to={`/meetings/${id}/edit`}
-              className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-            >
-              Edit
-            </Link>
-          )}
-          {canEdit && (
-            <Link
-              to={`/meetings/new?from=${id}`}
-              title="Start a new meeting with this one's committee, times, place, minute-taker and agenda"
-              className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-            >
-              ⧉ Copy to new meeting
-            </Link>
-          )}
-          {meeting.status === 'scheduled' && canEdit && !needsWrapUp(meeting) && (
-            <button
-              onClick={() => updateMeetingStatus('in_progress')}
-              className="rounded-lg bg-navy px-4 py-2 text-sm font-medium text-white hover:bg-navy-dark"
-            >
-              Start Meeting
-            </button>
-          )}
-          {meeting.status === 'in_progress' && canEdit && (
-            <button
-              onClick={() => updateMeetingStatus('completed')}
-              className="rounded-lg bg-navy px-4 py-2 text-sm font-medium text-white hover:bg-navy-dark"
-            >
-              End Meeting
-            </button>
-          )}
-          {(meeting.status === 'scheduled' || meeting.status === 'in_progress') && canEdit && (
-            <button
-              onClick={() => {
-                if (
-                  window.confirm(
-                    `Cancel "${meeting.title}"? It will show as Cancelled for everyone. Board members aren't notified automatically — update or cancel the calendar invite too. You can reopen it later.`
-                  )
-                )
-                  updateMeetingStatus('cancelled')
-              }}
-              className="rounded-lg border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50"
-            >
-              Cancel meeting
-            </button>
-          )}
-          {meeting.status === 'cancelled' && canEdit && (
-            <button
-              onClick={() => updateMeetingStatus('scheduled')}
-              className="rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700"
-            >
-              Reopen Meeting
-            </button>
-          )}
-          {canEdit && (
-            <button
-              onClick={handleDeleteMeeting}
-              className="rounded-lg border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50"
-            >
-              Delete
-            </button>
-          )}
-          {/* Google Calendar — opens pre-filled event in user's own Google Calendar */}
-          {canEdit && (
-            <a
-              href={buildGoogleCalendarUrl(
-                meeting.title,
-                meeting.meeting_date,
-                meetingLengthMinutes(agendaItems, meeting),
-                calendarWhere(meeting),
-                [meeting.description, meeting.video_url ? `Join the video call: ${meeting.video_url}` : null]
-                  .filter(Boolean)
-                  .join('\n\n') || null,
-                calendarInviteEmails
-              )}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-            >
-              📅 Add to Google Calendar ↗
-            </a>
-          )}
-          {/* .ics works in any calendar app — shown to everyone who can see the meeting */}
-          <button
-            onClick={handleDownloadIcs}
-            title="Download a calendar file for Outlook, Apple Calendar, Google Calendar and others"
-            className="flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-          >
-            📥 Add to my calendar (.ics)
-          </button>
-          {canEdit && calendarInviteEmails.length > 0 && (
-            <button
-              onClick={handleCopyInvitees}
-              title="Copy the invitee list to paste into an Outlook or Apple Calendar invitation"
-              className="flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-            >
-              {inviteesCopied ? `✓ Copied ${calendarInviteEmails.length} emails` : '📋 Copy invitee emails'}
-            </button>
-          )}
-          {canEdit && (
-            <button
-              onClick={handleGenerateSummary}
-              className="flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
-            >
-              ✉️ Generate Summary
-            </button>
-          )}
-        </div>
-      </div>
-
+  // ---- Page sections (rendered in an order that depends on the meeting's stage) ----
+  const stage = meetingStage(meeting)
+  const sections: Record<SectionKey, React.ReactNode> = {
+    readiness: (
+      <>
       {/* Before the meeting: what's still missing (for the people preparing it) */}
       {canEdit && meeting.status === 'scheduled' && !needsWrapUp(meeting) && (
         <MeetingReadinessCard
@@ -1205,15 +1044,23 @@ export default function MeetingDetailPage() {
           }
         />
       )}
-
+      </>
+    ),
+    attendance: (
+      <>
       {/* Attendance */}
       <AttendanceSection
+        key={stage}
+        defaultOpen={stage !== 'before'}
         meetingId={id!}
         profiles={allProfiles}
         canEdit={!!canEdit}
         committeeId={meeting?.committee_id ?? null}
       />
-
+      </>
+    ),
+    materials: (
+      <>
       {/* Meeting Materials — pre-reads, reports, presentations (visible pre-meeting) */}
       <div id="materials-section" className="scroll-mt-4">
         <MeetingMaterialsSection
@@ -1222,13 +1069,19 @@ export default function MeetingDetailPage() {
           onCountChange={setMaterialsCount}
         />
       </div>
-
+      </>
+    ),
+    pendingMinutes: (
+      <>
       {/* Pending Minutes for Approval — only renders if drafts are linked */}
       <PendingMinutesSection
         reviewingMeetingId={id!}
         canEdit={!!canEdit}
       />
-
+      </>
+    ),
+    agenda: (
+      <>
       {/* Agenda Items */}
       <div id="agenda-section" className="scroll-mt-4 rounded-xl border border-gray-200 bg-white p-6">
         <div className="flex items-center justify-between">
@@ -1512,10 +1365,18 @@ export default function MeetingDetailPage() {
           </ul>
         )}
       </div>
-
+      </>
+    ),
+    presentation: (
+      <>
       {/* Read-only agenda to screen-share during the meeting */}
-      {meeting && <AgendaPresentation meeting={meeting} items={agendaItems} onRefresh={refetchAgenda} />}
-
+      {meeting && agendaItems.length > 0 && (
+        <AgendaPresentation meeting={meeting} items={agendaItems} onRefresh={refetchAgenda} />
+      )}
+      </>
+    ),
+    actions: (
+      <>
       {/* Action Items */}
       <div className="rounded-xl border border-gray-200 bg-white p-6">
         <div className="flex items-center justify-between">
@@ -1696,7 +1557,10 @@ export default function MeetingDetailPage() {
           </ul>
         )}
       </div>
-
+      </>
+    ),
+    minutes: (
+      <>
       {/* Meeting Minutes */}
       <div id="minutes-section" className="scroll-mt-4 rounded-xl border border-gray-200 bg-white p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1905,7 +1769,10 @@ export default function MeetingDetailPage() {
           </div>
         )}
       </div>
-
+      </>
+    ),
+    notes: (
+      <>
       {/* Notes */}
       <div className="rounded-xl border border-gray-200 bg-white p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1968,6 +1835,202 @@ export default function MeetingDetailPage() {
           </div>
         )}
       </div>
+      </>
+    ),
+  }
+
+  const sectionOrder: SectionKey[] =
+    stage === 'during'
+      ? ['attendance', 'agenda', 'presentation', 'actions', 'notes', 'materials', 'pendingMinutes', 'minutes']
+      : stage === 'after'
+        ? ['minutes', 'actions', 'attendance', 'agenda', 'materials', 'pendingMinutes', 'notes', 'presentation']
+        : ['readiness', 'agenda', 'presentation', 'materials', 'pendingMinutes', 'attendance', 'actions', 'minutes', 'notes']
+
+  return (
+    <div className="space-y-6">
+      {/* Section error banner */}
+      {sectionError && (
+        <div className="flex items-center justify-between rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <span>{sectionError}</span>
+          <button onClick={() => setSectionError(null)} className="ml-4 font-medium hover:text-red-900">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Meeting Header */}
+      <div>
+        <Link to="/meetings" className="text-sm text-navy hover:text-navy-dark">
+          &larr; Back to Meetings
+        </Link>
+        <div className="mt-2 flex flex-wrap items-start justify-between gap-2">
+          <div className="flex-1 min-w-0">
+            <h1 className="text-2xl font-bold text-gray-900">{meeting.title}</h1>
+            <p className="mt-1 text-sm text-gray-500">
+              {formatMeetingDate(meeting.meeting_date)}
+              {meeting.ends_at && <>–{formatTimeOnly(meeting.ends_at)}</>}
+              {meeting.location && <> &middot; {meeting.location}</>}
+              {' '}&middot; {meeting.committee?.name ?? 'Full Board'}
+            </p>
+            {meeting.description && (
+              <p className="mt-2 text-sm text-gray-600">{meeting.description}</p>
+            )}
+            {meeting.video_url && (meeting.status === 'scheduled' || meeting.status === 'in_progress') && (
+              <a
+                href={meeting.video_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-700"
+              >
+                🎥 Join video call ↗
+              </a>
+            )}
+          </div>
+          {needsWrapUp(meeting) ? (
+            <span className="shrink-0 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+              Needs wrap-up
+            </span>
+          ) : (
+            <span
+              className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${meetingStatusColors[meeting.status]}`}
+            >
+              {meeting.status.replace('_', ' ')}
+            </span>
+          )}
+        </div>
+
+        {needsWrapUp(meeting) && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <span>
+              This meeting's date has passed, but it was never ended, so it still shows as{' '}
+              {meeting.status === 'in_progress' ? 'in progress' : 'scheduled'}.
+              {canEdit ? ' Mark it completed if it took place, or cancel it if it didn\'t.' : ''}
+            </span>
+            {canEdit && (
+              <button
+                onClick={() => updateMeetingStatus('completed')}
+                className="shrink-0 rounded-lg bg-navy px-3 py-1.5 text-xs font-medium text-white hover:bg-navy-dark"
+              >
+                Mark as completed
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Actions: one main step for this stage, then Edit, Calendar ▾ and More ▾ */}
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          {meeting.status === 'scheduled' && canEdit && !needsWrapUp(meeting) && (
+            <button
+              onClick={() => updateMeetingStatus('in_progress')}
+              className="rounded-lg bg-navy px-4 py-2 text-sm font-medium text-white hover:bg-navy-dark"
+            >
+              Start Meeting
+            </button>
+          )}
+          {meeting.status === 'in_progress' && canEdit && (
+            <button
+              onClick={() => updateMeetingStatus('completed')}
+              className="rounded-lg bg-navy px-4 py-2 text-sm font-medium text-white hover:bg-navy-dark"
+            >
+              End Meeting
+            </button>
+          )}
+          {meeting.status === 'cancelled' && canEdit && (
+            <button
+              onClick={() => updateMeetingStatus('scheduled')}
+              className="rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700"
+            >
+              Reopen Meeting
+            </button>
+          )}
+          {canEdit && (
+            <Link
+              to={`/meetings/${id}/edit`}
+              className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+            >
+              Edit
+            </Link>
+          )}
+          <MenuButton
+            label={<>📅 Calendar</>}
+            items={[
+              ...(canEdit
+                ? [
+                    {
+                      kind: 'external' as const,
+                      label: 'Add to Google Calendar ↗',
+                      title: 'Opens a pre-filled event in your Google Calendar, with the invitees added',
+                      href: buildGoogleCalendarUrl(
+                        meeting.title,
+                        meeting.meeting_date,
+                        meetingLengthMinutes(agendaItems, meeting),
+                        calendarWhere(meeting),
+                        [meeting.description, meeting.video_url ? `Join the video call: ${meeting.video_url}` : null]
+                          .filter(Boolean)
+                          .join('\n\n') || null,
+                        calendarInviteEmails
+                      ),
+                    },
+                  ]
+                : []),
+              {
+                kind: 'button' as const,
+                label: 'Download calendar file (.ics)',
+                title: 'For Outlook, Apple Calendar, Google Calendar and others',
+                onSelect: handleDownloadIcs,
+              },
+              ...(canEdit && calendarInviteEmails.length > 0
+                ? [
+                    {
+                      kind: 'button' as const,
+                      label: `Copy invitee emails (${calendarInviteEmails.length})`,
+                      title: 'To paste into an Outlook or Apple Calendar invitation',
+                      onSelect: handleCopyInvitees,
+                    },
+                  ]
+                : []),
+            ]}
+          />
+          {canEdit && (
+            <MenuButton
+              label="More"
+              items={[
+                { kind: 'link', label: '⧉ Copy to new meeting', to: `/meetings/new?from=${id}`, title: "Start a new meeting with this one's settings and agenda" },
+                { kind: 'button', label: '✉️ Generate summary email', onSelect: handleGenerateSummary },
+                { kind: 'divider' },
+                ...(meeting.status === 'scheduled' || meeting.status === 'in_progress'
+                  ? [
+                      {
+                        kind: 'button' as const,
+                        label: 'Cancel meeting',
+                        danger: true,
+                        onSelect: () => {
+                          if (
+                            window.confirm(
+                              `Cancel "${meeting.title}"? It will show as Cancelled for everyone. Board members aren't notified automatically — update or cancel the calendar invite too. You can reopen it later.`
+                            )
+                          )
+                            updateMeetingStatus('cancelled')
+                        },
+                      },
+                    ]
+                  : []),
+                { kind: 'button', label: 'Delete meeting…', danger: true, onSelect: handleDeleteMeeting },
+              ]}
+            />
+          )}
+          {inviteesCopied && (
+            <span className="text-xs font-medium text-green-700" role="status">
+              ✓ Copied {calendarInviteEmails.length} emails
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Sections, ordered by where the meeting is in its life */}
+      {sectionOrder.map((key) => (
+        <Fragment key={key}>{sections[key]}</Fragment>
+      ))}
 
       {viewerFile && (
         <DriveViewer

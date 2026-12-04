@@ -32,9 +32,12 @@ interface Props {
   profiles: Profile[]
   canEdit: boolean
   committeeId: string | null
+  /** Show the full list at first (otherwise just the summary line with a toggle). */
+  defaultOpen?: boolean
 }
 
-export default function AttendanceSection({ meetingId, profiles, canEdit, committeeId }: Props) {
+export default function AttendanceSection({ meetingId, profiles, canEdit, committeeId, defaultOpen = true }: Props) {
+  const [open, setOpen] = useState(defaultOpen)
   const { data: attendees, isLoading, refetch } = useMeetingAttendees(meetingId)
   const { data: committeeMembers } = useCommitteeMembers(committeeId)
   const [saving, setSaving] = useState<string | null>(null)
@@ -231,6 +234,14 @@ export default function AttendanceSection({ meetingId, profiles, canEdit, commit
             <span className="text-xs text-gray-500">{presentCount} total attending</span>
           )}
         </div>
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className="text-xs font-medium text-navy hover:text-navy-dark"
+        >
+          {open ? 'Hide list ▴' : canEdit ? 'Show and record attendance ▾' : 'Show list ▾'}
+        </button>
       </div>
 
       {error && (
@@ -239,7 +250,7 @@ export default function AttendanceSection({ meetingId, profiles, canEdit, commit
         </div>
       )}
 
-      {isLoading ? (
+      {!open ? null : isLoading ? (
         <div className="mt-4 flex justify-center">
           <div className="h-5 w-5 animate-spin rounded-full border-4 border-navy border-t-transparent" />
         </div>
