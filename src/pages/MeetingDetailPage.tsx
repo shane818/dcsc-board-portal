@@ -1079,6 +1079,15 @@ export default function MeetingDetailPage() {
               Edit
             </Link>
           )}
+          {canEdit && (
+            <Link
+              to={`/meetings/new?from=${id}`}
+              title="Start a new meeting with this one's committee, times, place, minute-taker and agenda"
+              className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+            >
+              ⧉ Copy to new meeting
+            </Link>
+          )}
           {meeting.status === 'scheduled' && canEdit && !needsWrapUp(meeting) && (
             <button
               onClick={() => updateMeetingStatus('in_progress')}

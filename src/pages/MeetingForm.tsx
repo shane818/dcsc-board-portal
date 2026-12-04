@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useNavigate, useParams, Link } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useCommittees } from '../hooks/useCommittees'
 import { useAllCommittees } from '../hooks/useAllCommittees'
@@ -9,6 +9,13 @@ import { useDraftMinutes, type DraftMinutesSummary } from '../hooks/useDraftMinu
 import { useProfiles } from '../hooks/useProfiles'
 import { supabase } from '../lib/supabase'
 import type { MeetingFormat } from '../types/database'
+import {
+  copyAgendaItems,
+  listMeetingChoices,
+  loadMeetingTemplate,
+  type MeetingChoice,
+  type MeetingTemplate,
+} from '../lib/copyMeeting'
 
 const INPUT =
   'mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy'
@@ -72,6 +79,7 @@ export default function MeetingForm() {
   const navigate = useNavigate()
   const { id } = useParams<{ id: string }>()
   const isEditMode = Boolean(id)
+  const [searchParams] = useSearchParams()
 
   const { profile, isOfficer } = useAuth()
   const { data: memberships } = useCommittees(profile?.id)
@@ -104,6 +112,12 @@ export default function MeetingForm() {
   const [upcomingMeetings, setUpcomingMeetings] = useState<
     { id: string; committee_id: string | null; meeting_date: string }[]
   >([])
+  // "Start from a previous meeting" (new meetings only; ?from=<id> preselects one)
+  const [sourceId, setSourceId] = useState(isEditMode ? '' : searchParams.get('from') ?? '')
+  const [choices, setChoices] = useState<MeetingChoice[]>([])
+  const [template, setTemplate] = useState<MeetingTemplate | null>(null)
+  const [templateError, setTemplateError] = useState<string | null>(null)
+  const [skippedAgenda, setSkippedAgenda] = useState<Set<number>>(new Set())
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -160,6 +174,51 @@ export default function MeetingForm() {
       .then(({ data }) => setUpcomingMeetings(data ?? []))
   }, [])
 
+  useEffect(() => {
+    if (isEditMode) return
+    listMeetingChoices()
+      .then(setChoices)
+      .catch(() => setChoices([]))
+  }, [isEditMode])
+
+  // Copy the chosen meeting's settings into the form (the date stays the person's to pick)
+  useEffect(() => {
+    if (!sourceId) return
+    let cancelled = false
+    loadMeetingTemplate(sourceId)
+      .then((t) => {
+        if (cancelled) return
+        setTemplate(t)
+        setTemplateError(null)
+        setSkippedAgenda(new Set())
+        setCommitteeId(t.committee_id ?? '')
+        setDescription(t.description ?? '')
+        setMeetingFormat(t.meeting_format ?? '')
+        setLocation(t.location ?? '')
+        setVideoUrl(t.video_url ?? '')
+        setMinuteTakerId(t.minute_taker_id ?? '')
+        setStartTime(localParts(t.meeting_date).time)
+        setEndTime(t.ends_at ? localParts(t.ends_at).time : '')
+        setEndEdited(true)
+        setTitle('')
+        setTitleEdited(false)
+      })
+      .catch((err) => !cancelled && setTemplateError((err as Error).message))
+    return () => {
+      cancelled = true
+    }
+  }, [sourceId])
+
+  function chooseSource(value: string) {
+    setSourceId(value)
+    if (!value) {
+      setTemplate(null)
+      setTemplateError(null)
+    }
+  }
+
+  const agendaToCopy = template ? template.agenda.filter((_, i) => !skippedAgenda.has(i)) : []
+
   // Officers see all active committees; committee chairs see only their own
   const availableCommittees = isOfficer
     ? allCommittees.filter((c) => c.is_active)
@@ -192,6 +251,8 @@ export default function MeetingForm() {
   const otherProfiles = (profiles ?? []).filter((p) => !committeeId || !memberIds.has(p.id))
 
   // ---- Minutes to approve ----
+  // Mirrors can_manage_meeting(): officers, or whoever created the meeting
+  const canAttachMinutes = isOfficer || !isEditMode || (!!profile && existingMeeting?.created_by === profile.id)
   const attachedElsewhere = (d: DraftMinutesSummary) =>
     reviewLinks.find((l) => l.minutes_id === d.id && l.reviewing_meeting_id !== id) ?? null
   const isRelevant = (d: DraftMinutesSummary) =>
@@ -283,14 +344,23 @@ export default function MeetingForm() {
         meetingId = data.id
       }
 
-      // Only officers can attach minutes for approval
-      if (isOfficer) {
+      // Officers and the meeting's creator can attach minutes for approval
+      if (canAttachMinutes) {
         try {
           await syncDraftMinutesLinks(meetingId, effectiveSelected)
         } catch (linkErr) {
           // The meeting itself saved — don't leave the user on the form (a re-submit
           // would create a duplicate). Tell them, then continue to the meeting.
           window.alert(`The meeting was saved, but: ${(linkErr as Error).message}`)
+        }
+      }
+      if (!isEditMode && agendaToCopy.length > 0) {
+        try {
+          await copyAgendaItems(meetingId, agendaToCopy)
+        } catch (copyErr) {
+          window.alert(
+            `The meeting was saved, but not all of the agenda could be copied (${(copyErr as Error).message}). Add the rest on the meeting page.`
+          )
         }
       }
       navigate(`/meetings/${meetingId}`)
@@ -341,6 +411,34 @@ export default function MeetingForm() {
 
       <div className="rounded-xl border border-gray-200 bg-white p-6">
         <form onSubmit={handleSubmit} className="space-y-8" noValidate>
+          {/* Start from a previous meeting */}
+          {!isEditMode && (
+            <div className="rounded-lg border border-gray-200 bg-gray-50 p-4">
+              <label htmlFor="copy-from" className="block text-sm font-medium text-gray-700">
+                Start from a previous meeting <span className="font-normal text-gray-400">(optional)</span>
+              </label>
+              <select id="copy-from" className={INPUT} value={sourceId} onChange={(e) => chooseSource(e.target.value)}>
+                <option value="">— Start from scratch —</option>
+                {sourceId && !choices.some((c) => c.id === sourceId) && template && (
+                  <option value={sourceId}>{template.title}</option>
+                )}
+                {choices.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {formatShortDate(c.meeting_date)} · {c.title}
+                    {c.committee_name ? ` (${c.committee_name})` : ''}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-xs text-gray-500">
+                {templateError
+                  ? `Couldn't load that meeting: ${templateError}`
+                  : template
+                    ? `Copied the committee, times, place, minute-taker and ${template.agenda.length} agenda ${template.agenda.length === 1 ? 'item' : 'items'} from "${template.title}". Choose the new date below.`
+                    : 'Copies the committee, times, place, minute-taker and agenda. Attachments, notes and votes are not copied.'}
+              </p>
+            </div>
+          )}
+
           {/* What */}
           <fieldset className="space-y-4">
             <legend className="text-xs font-semibold uppercase tracking-wider text-gray-500">What</legend>
@@ -534,8 +632,55 @@ export default function MeetingForm() {
             </p>
           </fieldset>
 
-          {/* Minutes to approve (officers attach them) */}
-          {isOfficer && (
+          {/* Agenda copied from the previous meeting */}
+          {template && template.agenda.length > 0 && (
+            <fieldset className="space-y-2">
+              <legend className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+                Agenda to copy ({agendaToCopy.length} of {template.agenda.length})
+              </legend>
+              <p className="text-xs text-gray-400">
+                Untick anything that won't come up again. Attachments aren't copied — add this meeting's documents
+                afterward.
+              </p>
+              <div className="max-h-64 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-200">
+                {template.agenda.map((item, i) => (
+                  <label key={i} className="flex cursor-pointer items-start gap-3 px-3 py-2 hover:bg-gray-50">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 rounded border-gray-300"
+                      checked={!skippedAgenda.has(i)}
+                      onChange={() =>
+                        setSkippedAgenda((cur) => {
+                          const next = new Set(cur)
+                          if (next.has(i)) next.delete(i)
+                          else next.add(i)
+                          return next
+                        })
+                      }
+                    />
+                    <span className="min-w-0 flex-1 text-sm text-gray-900">
+                      {item.title}
+                      <span className="ml-2 text-xs text-gray-400">
+                        {[
+                          item.duration_minutes ? `${item.duration_minutes} min` : null,
+                          item.requires_approval ? 'board vote' : null,
+                          item.requires_committee_approval ? 'committee approval' : null,
+                          item.presenters.length
+                            ? `${item.presenters.length} ${item.presenters.length === 1 ? 'presenter' : 'presenters'}`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
+
+          {/* Minutes to approve */}
+          {canAttachMinutes && (
             <fieldset className="space-y-2">
               <legend className="text-xs font-semibold uppercase tracking-wider text-gray-500">Minutes to approve</legend>
               <p className="text-xs text-gray-400">
