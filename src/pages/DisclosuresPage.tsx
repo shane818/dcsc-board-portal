@@ -23,7 +23,7 @@ import {
   todayYmd,
   trackerLabel,
 } from '../lib/disclosures'
-import { suggestedCycleDates, templatesFor } from '../lib/disclosureForms'
+import { fiscalYearStartText, suggestedCycleDates, templatesFor } from '../lib/disclosureForms'
 import type { BoardRole, ConflictDisclosure, DisclosureCycle, DisclosureTrackerRow } from '../types/database'
 
 // Only this portal's own form(s): DC Soccer Club's form never appears on another portal
@@ -661,7 +661,7 @@ function OpenCycleForm({ onCancel, onOpened }: { onCancel: () => void; onOpened:
     <section className={`${CARD} border-navy/30`}>
       <h2 className="text-lg font-semibold text-gray-900">Open a disclosure cycle</h2>
       <p className="mt-1 text-sm text-gray-500">
-        Everyone you choose below will see the disclosure on their dashboard. The fiscal year starts August 1.
+        Everyone you choose below will see the disclosure on their dashboard. The fiscal year starts {fiscalYearStartText}.
       </p>
 
       <div className="mt-5 grid gap-4 sm:grid-cols-2">

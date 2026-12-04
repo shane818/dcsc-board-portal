@@ -1,4 +1,5 @@
 import type { DisclosureFormDef } from '../types/database'
+import { org } from '../config/org'
 
 /**
  * Disclosure form templates. When an officer opens a cycle, the chosen
@@ -100,9 +101,15 @@ export function templatesFor(orgShortName: string): DisclosureTemplate[] {
   return orgShortName.trim().toUpperCase() === 'DCSC' ? [dcsc] : [generic]
 }
 
-// ---- Fiscal year (starts August 1) ----
+// ---- Fiscal year (start month set per portal in org config) ----
 
-const FY_START_MONTH = 7 // August (0-based)
+const FY_START_MONTH = org.fiscalYearStartMonth - 1 // 0-based
+
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+  'August', 'September', 'October', 'November', 'December']
+
+/** "August 1" */
+export const fiscalYearStartText = `${MONTH_NAMES[FY_START_MONTH]} 1`
 
 function ymd(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0')
@@ -119,12 +126,12 @@ export function fiscalYearLabel(startYear: number): string {
   return `FY${startYear}–${String((startYear + 1) % 100).padStart(2, '0')}`
 }
 
-/** Suggested dates for a new cycle: opens today; due August 31 if we're in
- *  August, otherwise 30 days from today. */
+/** Suggested dates for a new cycle: opens today; due on the last day of the
+ *  fiscal year's first month if we're still in it, otherwise 30 days from today. */
 export function suggestedCycleDates(today = new Date()): { opensOn: string; dueOn: string; title: string } {
   const fy = fiscalYearStartYear(today)
-  const aug31 = new Date(fy, FY_START_MONTH, 31)
-  const due = today <= aug31 ? aug31 : new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30)
+  const firstMonthEnd = new Date(fy, FY_START_MONTH + 1, 0) // day 0 = last day of the start month
+  const due = today <= firstMonthEnd ? firstMonthEnd : new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30)
   return {
     opensOn: ymd(today),
     dueOn: ymd(due),
