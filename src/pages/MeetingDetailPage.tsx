@@ -1027,7 +1027,7 @@ export default function MeetingDetailPage() {
             {meeting.description && (
               <p className="mt-2 text-sm text-gray-600">{meeting.description}</p>
             )}
-            {meeting.video_url && meeting.status !== 'cancelled' && (
+            {meeting.video_url && (meeting.status === 'scheduled' || meeting.status === 'in_progress') && (
               <a
                 href={meeting.video_url}
                 target="_blank"
