@@ -229,14 +229,19 @@ function DisclosureEditor({
     setError(null)
     if (draft.has_conflicts === null) return setError('Choose Item A or Item B.')
     if (draft.has_conflicts && !anyItemB) return setError('You chose Item B, so describe at least one relationship or interest.')
+    if (draft.has_conflicts === false && form.item_a_initials && !(draft.answers.initials ?? '').trim())
+      return setError('Initial Item A to confirm you have nothing to disclose.')
     if (form.occupation_label && !(draft.answers.occupation ?? '').trim()) return setError('Fill in Item C (your primary business or occupation).')
     if (!agree) return setError('Tick the box to confirm you’ve read the policy and agree.')
     if (name.trim().length < 3) return setError('Type your full name.')
     if (!signature) return setError('Draw your signature in the box.')
     setSigning(true)
     try {
-      // Item A keeps only the occupation; Item B keeps the details too
-      const answers = draft.has_conflicts ? draft.answers : { occupation: draft.answers.occupation ?? '' }
+      // Item A keeps only the initials and occupation; Item B keeps the details (no initials)
+      const { initials, ...rest } = draft.answers
+      const answers = draft.has_conflicts
+        ? rest
+        : { occupation: draft.answers.occupation ?? '', ...(form.item_a_initials ? { initials: (initials ?? '').trim() } : {}) }
       await signDisclosure(d.id, draft.has_conflicts, answers, name.trim(), signature)
       onSigned()
     } catch (e) {
@@ -280,6 +285,18 @@ function DisclosureEditor({
                 <span className="text-gray-700">{form.item_a}</span>
               </span>
             </span>
+            {form.item_a_initials && draft.has_conflicts === false && (
+              <span className="mt-3 flex items-center gap-2 pl-7">
+                <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">Your initials</span>
+                <input
+                  aria-label="Your initials for Item A"
+                  value={draft.answers.initials ?? ''}
+                  onChange={(e) => setAnswer('initials', e.target.value.slice(0, 6))}
+                  placeholder="e.g. SK"
+                  className="w-24 rounded-lg border border-gray-300 px-3 py-1.5 text-sm uppercase shadow-sm placeholder:normal-case focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
+                />
+              </span>
+            )}
           </label>
 
           <label className={choice(draft.has_conflicts === true)}>
@@ -422,6 +439,11 @@ function SignedView({ d, form, cycle }: { d: ConflictDisclosure; form: Disclosur
           {mark(d.has_conflicts === false)}
           <span>
             <b>A.</b> {form.item_a}
+            {form.item_a_initials && d.has_conflicts === false && (
+              <span className="ml-2 whitespace-nowrap">
+                Initials: <span className="font-semibold text-gray-900">{(answer('initials') || '—').toUpperCase()}</span>
+              </span>
+            )}
           </span>
         </p>
         <p className="flex">
@@ -458,10 +480,14 @@ function SignedView({ d, form, cycle }: { d: ConflictDisclosure; form: Disclosur
           <SignatureImage src={d.signature} alt={`Signature of ${d.signed_name ?? d.filer_name}`} />
           <div className="mt-1 border-t border-gray-300 pt-1 text-sm">
             <p className="font-medium text-gray-900">{d.signed_name ?? '—'}</p>
-            <p className="text-xs text-gray-500">{d.signed_at ? `Signed ${formatStamp(d.signed_at)}` : 'Not signed yet'}</p>
+            <p className="text-xs text-gray-500">
+              {form.filer_label ? `${form.filer_label} · ` : ''}
+              {d.signed_at ? `Signed ${formatStamp(d.signed_at)}` : 'Not signed yet'}
+            </p>
           </div>
         </div>
         <div>
+          {form.countersign_org && <p className="mb-1 text-xs font-medium text-gray-600">{form.countersign_org}</p>}
           <SignatureImage src={d.countersign_signature} alt={`Countersignature of ${d.countersign_name ?? ''}`} />
           <div className="mt-1 border-t border-gray-300 pt-1 text-sm">
             <p className="font-medium text-gray-900">{d.countersign_name ?? form.countersign_label}</p>

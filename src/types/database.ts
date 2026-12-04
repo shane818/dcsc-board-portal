@@ -459,6 +459,12 @@ export interface DisclosureFormDef {
   occupation_label: string | null
   attestation: string
   countersign_label: string
+  /** Item A must be initialed (stored as answers.initials) */
+  item_a_initials?: boolean
+  /** Caption under the filer's signature, e.g. "Board Member" */
+  filer_label?: string
+  /** Line above the countersignature, e.g. the organization's legal name */
+  countersign_org?: string
 }
 
 export interface DisclosureCycle {

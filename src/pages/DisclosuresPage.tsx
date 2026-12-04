@@ -23,8 +23,11 @@ import {
   todayYmd,
   trackerLabel,
 } from '../lib/disclosures'
-import { DISCLOSURE_TEMPLATES, defaultTemplateKey, suggestedCycleDates } from '../lib/disclosureForms'
+import { suggestedCycleDates, templatesFor } from '../lib/disclosureForms'
 import type { BoardRole, ConflictDisclosure, DisclosureCycle, DisclosureTrackerRow } from '../types/database'
+
+// Only this portal's own form(s): DC Soccer Club's form never appears on another portal
+const TEMPLATES = templatesFor(org.shortName)
 
 const CARD = 'rounded-xl border border-gray-200 bg-white p-6'
 const LABEL = 'block text-xs font-semibold uppercase tracking-wide text-gray-500'
@@ -582,8 +585,8 @@ function AddPeople({
 
 function OpenCycleForm({ onCancel, onOpened }: { onCancel: () => void; onOpened: () => void }) {
   const suggested = useMemo(() => suggestedCycleDates(), [])
-  const [templateKey, setTemplateKey] = useState(defaultTemplateKey(org.shortName))
-  const template = DISCLOSURE_TEMPLATES.find((t) => t.key === templateKey) ?? DISCLOSURE_TEMPLATES[0]
+  const [templateKey, setTemplateKey] = useState(TEMPLATES[0].key)
+  const template = TEMPLATES.find((t) => t.key === templateKey) ?? TEMPLATES[0]
   const [title, setTitle] = useState(suggested.title)
   const [entity, setEntity] = useState(template.defaultEntityName || org.name)
   const [policyUrl, setPolicyUrl] = useState('')
@@ -607,7 +610,7 @@ function OpenCycleForm({ onCancel, onOpened }: { onCancel: () => void; onOpened:
   }, [])
 
   function pickTemplate(key: string) {
-    const t = DISCLOSURE_TEMPLATES.find((x) => x.key === key)
+    const t = TEMPLATES.find((x) => x.key === key)
     setTemplateKey(key)
     if (t?.defaultEntityName) setEntity(t.defaultEntityName)
   }
@@ -670,22 +673,29 @@ function OpenCycleForm({ onCancel, onOpened }: { onCancel: () => void; onOpened:
         </div>
         <div className="sm:col-span-2">
           <span className={LABEL}>Form</span>
-          <div className="mt-1 grid gap-2 sm:grid-cols-2">
-            {DISCLOSURE_TEMPLATES.map((t) => (
-              <label
-                key={t.key}
-                className={`cursor-pointer rounded-lg border p-3 text-sm ${templateKey === t.key ? 'border-navy ring-1 ring-navy' : 'border-gray-200'}`}
-              >
-                <span className="flex items-start gap-2">
-                  <input type="radio" name="tpl" className="mt-1" checked={templateKey === t.key} onChange={() => pickTemplate(t.key)} />
-                  <span>
-                    <span className="font-medium text-gray-900">{t.name}</span>
-                    <span className="block text-xs text-gray-500">{t.description}</span>
+          {TEMPLATES.length === 1 ? (
+            <p className="mt-1 text-sm text-gray-900">
+              {template.name}
+              <span className="block text-xs text-gray-500">{template.description}</span>
+            </p>
+          ) : (
+            <div className="mt-1 grid gap-2 sm:grid-cols-2">
+              {TEMPLATES.map((t) => (
+                <label
+                  key={t.key}
+                  className={`cursor-pointer rounded-lg border p-3 text-sm ${templateKey === t.key ? 'border-navy ring-1 ring-navy' : 'border-gray-200'}`}
+                >
+                  <span className="flex items-start gap-2">
+                    <input type="radio" name="tpl" className="mt-1" checked={templateKey === t.key} onChange={() => pickTemplate(t.key)} />
+                    <span>
+                      <span className="font-medium text-gray-900">{t.name}</span>
+                      <span className="block text-xs text-gray-500">{t.description}</span>
+                    </span>
                   </span>
-                </span>
-              </label>
-            ))}
-          </div>
+                </label>
+              ))}
+            </div>
+          )}
         </div>
         <div>
           <label className={LABEL} htmlFor="cy-entity">

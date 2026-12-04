@@ -275,8 +275,9 @@ export function printDisclosure(d: ConflictDisclosure): boolean {
         `<div style="margin-top:2px;min-height:16px;border-bottom:1px solid #ccc">${d.has_conflicts && answer(c.key) ? para(answer(c.key)) : '&nbsp;'}</div></div>`
     )
     .join('')
-  const sigBlock = (title: string, img: string | null, name: string | null, when: string | null) =>
+  const sigBlock = (title: string, img: string | null, name: string | null, when: string | null, above = '') =>
     `<td style="width:50%;vertical-align:bottom;padding:12px 16px 0 0">` +
+    (above ? `<div style="font-size:10pt;margin-bottom:2px">${esc(above)}</div>` : '') +
     (img ? `<img src="${img}" alt="" style="height:60px;max-width:100%">` : '<div style="height:60px"></div>') +
     `<div style="border-top:1px solid #333;padding-top:4px"><b>${esc(name ?? '')}</b><br>${esc(title)}` +
     (when ? `<br><span style="color:#555">Signed ${esc(formatStamp(when))}</span>` : '') +
@@ -288,7 +289,13 @@ export function printDisclosure(d: ConflictDisclosure): boolean {
     `<div style="color:#555;font-size:10pt;margin-top:4px">${esc(snap.title)}${d.version > 1 ? ` · Update (version ${d.version})` : ''}</div></div>` +
     `<p><b>Name:</b> ${esc(d.filer_name)}</p>` +
     `<p style="color:#555">${para(f.instructions)}</p>` +
-    `<p>${box(d.has_conflicts === false)}<b>A.</b> ${para(f.item_a)}</p>` +
+    `<p>${box(d.has_conflicts === false)}<b>A.</b> ${para(f.item_a)}` +
+    (f.item_a_initials
+      ? ` <span style="white-space:nowrap">Initials: <span style="display:inline-block;min-width:40px;border-bottom:1px solid #333;text-align:center;font-weight:bold">${
+          d.has_conflicts === false ? esc(answer('initials').toUpperCase()) || '&nbsp;' : '&nbsp;'
+        }</span></span>`
+      : '') +
+    `</p>` +
     `<p style="margin-top:12px">${box(d.has_conflicts === true)}<b>B.</b> ${para(f.item_b_intro)}</p>${cats}` +
     (f.occupation_label
       ? `<p style="margin-top:14px"><b>C.</b> ${esc(f.occupation_label)} ${esc(answer('occupation')) || '&nbsp;'}</p>`
@@ -296,8 +303,14 @@ export function printDisclosure(d: ConflictDisclosure): boolean {
     `<p style="margin-top:14px">${para(f.attestation)}</p>` +
     (snap.policy_url ? `<p style="color:#555;font-size:10pt">Policy: ${esc(snap.policy_url)}</p>` : '') +
     `<table style="width:100%;border-collapse:collapse;margin-top:10px"><tr>` +
-    sigBlock('Disclosing party', d.signature, d.signed_name, d.signed_at) +
-    sigBlock(d.countersign_title ?? f.countersign_label, d.countersign_signature, d.countersign_name, d.countersigned_at) +
+    sigBlock(f.filer_label ?? 'Disclosing party', d.signature, d.signed_name, d.signed_at) +
+    sigBlock(
+      d.countersign_title ?? f.countersign_label,
+      d.countersign_signature,
+      d.countersign_name,
+      d.countersigned_at,
+      f.countersign_org ?? ''
+    ) +
     `</tr></table>` +
     (d.review_notes ? `<p style="margin-top:14px"><b>Review notes:</b> ${para(d.review_notes)}</p>` : '') +
     `<p style="margin-top:18px;color:#777;font-size:9pt">Signed electronically in the ${esc(org.shortName)} Board Portal. Record ID ${esc(d.id)}.</p>`

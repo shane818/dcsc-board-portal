@@ -14,17 +14,20 @@ export interface DisclosureTemplate {
   build: (entity: string) => DisclosureFormDef
 }
 
+// Wording follows "Annual Conflict of Interest & Disclosure Statement.docx"
+// (DC Soccer Club board governance files) word for word.
 const dcsc: DisclosureTemplate = {
-  key: 'dcsc_v1',
+  key: 'dcsc_v2',
   name: 'DC Soccer Club form',
   description: 'The Stoddert Soccer League, Inc. annual statement (Items A, B and C).',
   defaultEntityName: 'Stoddert Soccer League, Inc.',
   build: (entity) => ({
-    key: 'dcsc_v1',
+    key: 'dcsc_v2',
     heading: 'Annual Conflict-of-Interest Disclosure Statement',
     subheading: `${entity} [DBA DC Soccer Club]`,
-    instructions: 'Complete Item A or Item B, whichever is appropriate, and Item C.',
+    instructions: 'Please initial in the space at the end of Item A or complete Item B, whichever is appropriate.',
     item_a: `I am not aware of any relationship or interest or situation involving my family or myself which might result in, or give the appearance of being, a conflict of interest between such family member or me on one hand and ${entity} on the other.`,
+    item_a_initials: true,
     item_b_intro: `The following are relationships, interests or situations involving me or a member of my family that I consider might result in or appear to be an actual, apparent or potential conflict of interest between such family members or myself on one hand and ${entity} on the other.`,
     categories: [
       { key: 'for_profit', label: 'For-profit corporate directorships, positions and employment with:' },
@@ -37,8 +40,10 @@ const dcsc: DisclosureTemplate = {
       { key: 'other', label: 'Other relationships and activities:' },
     ],
     occupation_label: 'My primary business or occupation at this time is:',
-    attestation: `I have read and understand ${entity}'s Conflict of Interest Policy and agree to be bound by it. I will promptly inform the Executive Director, Board Chair or such other member of the Board of ${entity} designated in the Conflicts of Interest Policy of any material change that develops in the information contained in the foregoing statement.`,
+    attestation: `I have read and understand ${entity}’s Conflict of Interest Policy and agree to be bound by it. I will promptly inform the Executive Director, Board Chair or such other member of the Board of ${entity} designated in the Conflicts of Interest Policy of any material change that develops in the information contained in the foregoing statement.`,
+    filer_label: 'Board Member',
     countersign_label: 'Executive Director',
+    countersign_org: entity,
   }),
 }
 
@@ -88,10 +93,11 @@ const generic: DisclosureTemplate = {
   }),
 }
 
-export const DISCLOSURE_TEMPLATES: DisclosureTemplate[] = [dcsc, generic]
-
-export function defaultTemplateKey(orgShortName: string): string {
-  return orgShortName.trim().toUpperCase() === 'DCSC' ? dcsc.key : generic.key
+/** The forms a portal may use. Each organization's own form stays on its own
+ *  portal: DCSC gets the DC Soccer Club form; any other portal gets the
+ *  standard form until its real form is added here. */
+export function templatesFor(orgShortName: string): DisclosureTemplate[] {
+  return orgShortName.trim().toUpperCase() === 'DCSC' ? [dcsc] : [generic]
 }
 
 // ---- Fiscal year (starts August 1) ----
