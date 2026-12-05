@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext'
 import { useAllProfiles } from '../hooks/useAllProfiles'
 import { useAllCommittees } from '../hooks/useAllCommittees'
 import { useCommitteeMembers } from '../hooks/useCommitteeMembers'
+import CommitteeGuestsSection from '../components/meetings/CommitteeGuestsSection'
 import { useProfiles } from '../hooks/useProfiles'
 import { inviteMember } from '../lib/inviteMember'
 import { deleteMember } from '../lib/deleteMember'
@@ -871,6 +872,9 @@ function CommitteesTab() {
                 {isExpanded && (
                   <div className="border-t border-gray-100 px-6 py-4">
                     <CommitteeMembersSection committeeId={committee.id} />
+                    <div className="mt-5 border-t border-gray-100 pt-4">
+                      <CommitteeGuestsSection committeeId={committee.id} />
+                    </div>
                   </div>
                 )}
               </div>

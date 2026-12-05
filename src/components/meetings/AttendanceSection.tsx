@@ -2,9 +2,11 @@ import { useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useMeetingAttendees } from '../../hooks/useMeetingAttendees'
 import { useCommitteeMembers } from '../../hooks/useCommitteeMembers'
-import type { AttendanceMode, Profile } from '../../types/database'
+import { useCommitteeGuests } from '../../hooks/useCommitteeGuests'
+import { BOARD_ROLES, meetingBoardProfiles } from '../../lib/meetingInvitees'
+import type { AttendanceMode, CommitteeGuest, Profile } from '../../types/database'
 
-const BOARD_ROLES = new Set(['chair', 'vice_chair', 'secretary', 'treasurer', 'board_member'])
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
 
 const ROLE_LABEL: Record<string, string> = {
   chair: 'Chair',
@@ -34,12 +36,19 @@ interface Props {
   committeeId: string | null
   /** Show the full list at first (otherwise just the summary line with a toggle). */
   defaultOpen?: boolean
+  /** Called after any change, so the page can refresh its invite list and vote pickers. */
+  onChange?: () => void
 }
 
-export default function AttendanceSection({ meetingId, profiles, canEdit, committeeId, defaultOpen = true }: Props) {
+export default function AttendanceSection({ meetingId, profiles, canEdit, committeeId, defaultOpen = true, onChange }: Props) {
   const [open, setOpen] = useState(defaultOpen)
-  const { data: attendees, isLoading, refetch } = useMeetingAttendees(meetingId)
+  const { data: attendees, isLoading, refetch: refetchAttendees } = useMeetingAttendees(meetingId)
+  const refetch = () => {
+    refetchAttendees()
+    onChange?.()
+  }
   const { data: committeeMembers } = useCommitteeMembers(committeeId)
+  const { data: regularGuests, refetch: refetchRegularGuests } = useCommitteeGuests(committeeId)
   const [saving, setSaving] = useState<string | null>(null)
   const [showStaffPicker, setShowStaffPicker] = useState(false)
   const [showBoardPicker, setShowBoardPicker] = useState(false)
@@ -47,6 +56,8 @@ export default function AttendanceSection({ meetingId, profiles, canEdit, commit
   const [guestName, setGuestName] = useState('')
   const [guestTitle, setGuestTitle] = useState('')
   const [guestOrg, setGuestOrg] = useState('')
+  const [guestEmail, setGuestEmail] = useState('')
+  const [guestRegular, setGuestRegular] = useState(false)
   const [guestSaving, setGuestSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -55,31 +66,14 @@ export default function AttendanceSection({ meetingId, profiles, canEdit, commit
   const staffAttendees = attendees.filter((a) => a.attendee_category === 'staff')
   const guestAttendees = attendees.filter((a) => a.attendee_category === 'guest')
 
-  // Expected board attendee set. For a committee meeting this is scoped to that
-  // committee's members (driven off the Admin page) plus any board member already
-  // recorded as an attendee (so ad-hoc adds persist). For a full-board meeting
-  // (committeeId null) it is all active board-role profiles — the original behavior.
-  const boardAttendeeProfileIds = new Set(
-    boardAttendees.map((a) => a.profile_id).filter((id): id is string => !!id)
-  )
-  const expectedBoardIds = committeeId
-    ? new Set<string>([
-        ...committeeMembers.map((m) => m.profile_id),
-        ...boardAttendeeProfileIds,
-      ])
-    : null // null => include all active board-role profiles
-
-  const boardProfiles = profiles
-    .filter(
-      (p) =>
-        BOARD_ROLES.has(p.role) &&
-        p.is_active &&
-        (expectedBoardIds === null || expectedBoardIds.has(p.id))
-    )
-    .sort((a, b) => {
-      const order = ['chair', 'vice_chair', 'secretary', 'treasurer', 'board_member']
-      return order.indexOf(a.role) - order.indexOf(b.role) || a.full_name.localeCompare(b.full_name)
-    })
+  // Expected board attendees. A committee meeting lists that committee's members
+  // (Admin → Committees) plus any board member already recorded here (ad-hoc adds);
+  // a full-board meeting lists every active board member.
+  const boardProfiles = meetingBoardProfiles({ committeeId, committeeMembers, attendees, profiles }).sort((a, b) => {
+    const order = ['chair', 'vice_chair', 'secretary', 'treasurer', 'board_member']
+    return order.indexOf(a.role) - order.indexOf(b.role) || a.full_name.localeCompare(b.full_name)
+  })
+  const memberIdSet = new Set(committeeMembers.map((m) => m.profile_id))
 
   // For the "Add board member" picker: active board members not already expected
   // (only meaningful on committee meetings; empty for full board since all are shown).
@@ -93,18 +87,53 @@ export default function AttendanceSection({ meetingId, profiles, canEdit, commit
     (p) => p.role === 'staff' && p.is_standard_attendee && p.is_active
   )
 
-  // All staff profiles not yet listed (for picker)
+  // Staff rows: everyone recorded, plus (on a committee meeting) staff who sit on
+  // the committee, listed even before their attendance is recorded.
   const staffAttendeeProfileIds = new Set(staffAttendees.map((a) => a.profile_id))
-  const availableStaff = profiles.filter(
-    (p) => p.role === 'staff' && p.is_active && !staffAttendeeProfileIds.has(p.id)
-  )
+  const committeeStaff = committeeId
+    ? profiles.filter(
+        (p) => p.role === 'staff' && p.is_active && memberIdSet.has(p.id) && !staffAttendeeProfileIds.has(p.id)
+      )
+    : []
+  const staffRows: { key: string; attendeeId: string | null; profileId: string | null; name: string; title: string | null; mode: AttendanceMode }[] = [
+    ...staffAttendees.map((a) => ({
+      key: a.id,
+      attendeeId: a.id,
+      profileId: a.profile_id,
+      name: a.profile?.full_name ?? '—',
+      title: a.profile?.job_title ?? null,
+      mode: a.attendance_mode,
+    })),
+    ...committeeStaff.map((p) => ({
+      key: p.id,
+      attendeeId: null,
+      profileId: p.id,
+      name: p.full_name,
+      title: p.job_title,
+      mode: 'absent' as AttendanceMode,
+    })),
+  ]
+  const listedStaffIds = new Set(staffRows.map((r) => r.profileId))
+  // All staff not yet listed (for picker)
+  const availableStaff = profiles.filter((p) => p.role === 'staff' && p.is_active && !listedStaffIds.has(p.id))
 
-  // Quorum: present = in_person or virtual
-  const boardPresentCount = boardProfiles.filter((p) => {
+  // Regular guests of the committee who aren't recorded on this meeting yet
+  const sameGuest = (g: CommitteeGuest) =>
+    guestAttendees.some(
+      (a) =>
+        (g.email && a.guest_email && a.guest_email.toLowerCase() === g.email.toLowerCase()) ||
+        (a.guest_name ?? '').trim().toLowerCase() === g.name.trim().toLowerCase()
+    )
+  const pendingRegularGuests = regularGuests.filter((g) => !sameGuest(g))
+
+  // Quorum: present = in_person or virtual. A committee meeting counts only the
+  // committee's own members (ad-hoc attendees don't change the quorum).
+  const quorumProfiles = committeeId ? boardProfiles.filter((p) => memberIdSet.has(p.id)) : boardProfiles
+  const boardPresentCount = quorumProfiles.filter((p) => {
     const record = boardAttendees.find((a) => a.profile_id === p.id)
     return record && record.attendance_mode !== 'absent'
   }).length
-  const quorumMet = boardPresentCount > Math.floor(boardProfiles.length / 2)
+  const quorumMet = boardPresentCount > Math.floor(quorumProfiles.length / 2)
 
   // Get mode for a profile from attendees list
   function getMode(profileId: string, category: string): AttendanceMode {
@@ -165,8 +194,20 @@ export default function AttendanceSection({ meetingId, profiles, canEdit, commit
     setShowBoardPicker(false)
   }
 
+  function resetGuestForm() {
+    setGuestName('')
+    setGuestTitle('')
+    setGuestOrg('')
+    setGuestEmail('')
+    setGuestRegular(false)
+    setShowGuestForm(false)
+  }
+
   async function addGuest() {
     if (!guestName.trim()) return
+    const email = guestEmail.trim()
+    if (email && !EMAIL_RE.test(email)) return setError('That email address doesn’t look right.')
+    if (guestRegular && !email) return setError('Add an email so this regular guest gets the committee’s invites.')
     setGuestSaving(true)
     setError(null)
     const { error } = await supabase.from('meeting_attendees').insert({
@@ -177,16 +218,59 @@ export default function AttendanceSection({ meetingId, profiles, canEdit, commit
       guest_name: guestName.trim(),
       guest_title: guestTitle.trim() || null,
       guest_organization: guestOrg.trim() || null,
+      guest_email: email || null,
     })
-    if (error) setError(error.message)
-    else {
-      setGuestName('')
-      setGuestTitle('')
-      setGuestOrg('')
-      setShowGuestForm(false)
+    if (error) {
+      setError(error.message)
+    } else if (guestRegular && committeeId) {
+      const { error: gErr } = await supabase.from('committee_guests').insert({
+        committee_id: committeeId,
+        name: guestName.trim(),
+        email,
+        title: guestTitle.trim() || null,
+        organization: guestOrg.trim() || null,
+      })
+      if (gErr)
+        setError(
+          gErr.code === '23505'
+            ? 'Added to this meeting. That email is already a regular guest of the committee.'
+            : `Added to this meeting, but couldn’t save them as a regular guest: ${gErr.message}`
+        )
+      refetchRegularGuests()
+      resetGuestForm()
+    } else {
+      resetGuestForm()
     }
     refetch()
     setGuestSaving(false)
+  }
+
+  /** Record a regular guest of the committee as attending this meeting. */
+  async function addRegularGuest(g: CommitteeGuest, mode: AttendanceMode) {
+    setSaving(g.id)
+    setError(null)
+    const { error } = await supabase.from('meeting_attendees').insert({
+      meeting_id: meetingId,
+      profile_id: null,
+      attendee_category: 'guest',
+      attendance_mode: mode,
+      guest_name: g.name,
+      guest_title: g.title,
+      guest_organization: g.organization,
+      guest_email: g.email,
+    })
+    if (error) setError(error.message)
+    refetch()
+    setSaving(null)
+  }
+
+  async function setGuestMode(attendeeId: string, mode: AttendanceMode) {
+    setSaving(attendeeId)
+    setError(null)
+    const { error } = await supabase.from('meeting_attendees').update({ attendance_mode: mode }).eq('id', attendeeId)
+    if (error) setError(error.message)
+    refetch()
+    setSaving(null)
   }
 
   async function removeAttendee(attendeeId: string) {
@@ -227,7 +311,7 @@ export default function AttendanceSection({ meetingId, profiles, canEdit, commit
         <div className="flex items-center gap-3">
           <h2 className="text-lg font-semibold text-gray-900">Attendance</h2>
           <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${quorumMet ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}`}>
-            {boardPresentCount}/{boardProfiles.length} board present
+            {boardPresentCount}/{quorumProfiles.length} {committeeId ? 'committee members' : 'board'} present
             {quorumMet ? ' · Quorum' : ' · No quorum'}
           </span>
           {presentCount > 0 && (
@@ -325,7 +409,7 @@ export default function AttendanceSection({ meetingId, profiles, canEdit, commit
           </div>
 
           {/* Staff */}
-          {(staffAttendees.length > 0 || availableStaff.length > 0) && (
+          {(staffRows.length > 0 || availableStaff.length > 0) && (
             <div>
               <div className="mb-2 flex items-center justify-between">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-500">Staff</h3>
@@ -357,27 +441,23 @@ export default function AttendanceSection({ meetingId, profiles, canEdit, commit
                 </div>
               )}
               <ul className="divide-y divide-gray-100">
-                {staffAttendees.map((a) => {
-                  const mode = a.attendance_mode
-                  const isSaving = saving === a.profile_id
+                {staffRows.map((r) => {
+                  const isSaving = saving === r.profileId
                   return (
-                    <li key={a.id} className={`flex items-center justify-between py-2 ${isSaving ? 'opacity-50' : ''}`}>
+                    <li key={r.key} className={`flex items-center justify-between py-2 ${isSaving ? 'opacity-50' : ''}`}>
                       <div className="min-w-0 flex-1">
-                        <span className="text-sm font-medium text-gray-900">
-                          {a.profile?.full_name ?? '—'}
-                        </span>
-                        {a.profile?.job_title && (
-                          <span className="ml-2 text-xs text-gray-400">{a.profile.job_title}</span>
-                        )}
+                        <span className="text-sm font-medium text-gray-900">{r.name}</span>
+                        {r.title && <span className="ml-2 text-xs text-gray-400">{r.title}</span>}
+                        {!r.attendeeId && <span className="ml-2 text-xs text-gray-400">· committee member</span>}
                       </div>
                       <div className="flex items-center gap-1">
                         {MODE_LABELS.map(({ value, label }) => (
                           <button
                             key={value}
                             disabled={!canEdit || isSaving}
-                            onClick={() => a.profile_id && canEdit && setAttendanceMode(a.profile_id, 'staff', value)}
+                            onClick={() => r.profileId && canEdit && setAttendanceMode(r.profileId, 'staff', value)}
                             className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors ${
-                              mode === value
+                              r.mode === value
                                 ? MODE_COLORS[value]
                                 : 'bg-white text-gray-400 hover:bg-gray-100 border border-gray-200'
                             } disabled:cursor-default`}
@@ -385,9 +465,9 @@ export default function AttendanceSection({ meetingId, profiles, canEdit, commit
                             {label}
                           </button>
                         ))}
-                        {canEdit && (
+                        {canEdit && r.attendeeId && (
                           <button
-                            onClick={() => removeAttendee(a.id)}
+                            onClick={() => removeAttendee(r.attendeeId!)}
                             className="ml-1 text-xs text-gray-300 hover:text-red-400"
                             title="Remove"
                           >
@@ -442,6 +522,24 @@ export default function AttendanceSection({ meetingId, profiles, canEdit, commit
                     className="flex-1 rounded-lg border border-gray-300 px-3 py-1.5 text-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
                   />
                 </div>
+                <input
+                  type="email"
+                  placeholder={guestRegular ? 'Email *' : 'Email (optional, adds them to the calendar invite)'}
+                  value={guestEmail}
+                  onChange={(e) => setGuestEmail(e.target.value)}
+                  className="w-full rounded-lg border border-gray-300 px-3 py-1.5 text-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy"
+                />
+                {committeeId && (
+                  <label className="flex items-start gap-2 text-xs text-gray-600">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={guestRegular}
+                      onChange={(e) => setGuestRegular(e.target.checked)}
+                    />
+                    Regular guest of this committee: list them at future meetings and add them to its calendar invites
+                  </label>
+                )}
                 <div className="flex gap-2">
                   <button
                     onClick={addGuest}
@@ -451,7 +549,7 @@ export default function AttendanceSection({ meetingId, profiles, canEdit, commit
                     {guestSaving ? 'Adding...' : 'Add Guest'}
                   </button>
                   <button
-                    onClick={() => { setShowGuestForm(false); setGuestName(''); setGuestTitle(''); setGuestOrg('') }}
+                    onClick={resetGuestForm}
                     className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
                   >
                     Cancel
@@ -459,13 +557,43 @@ export default function AttendanceSection({ meetingId, profiles, canEdit, commit
                 </div>
               </div>
             )}
-            {guestAttendees.length === 0 && !showGuestForm ? (
+            {pendingRegularGuests.length > 0 && (
+              <ul className="mb-1 divide-y divide-gray-100">
+                {pendingRegularGuests.map((g) => (
+                  <li key={g.id} className={`flex items-center justify-between py-2 ${saving === g.id ? 'opacity-50' : ''}`}>
+                    <div className="min-w-0 flex-1">
+                      <span className="text-sm font-medium text-gray-900">{g.name}</span>
+                      {g.title && <span className="ml-2 text-xs text-gray-600">{g.title}</span>}
+                      {g.organization && <span className="ml-2 text-xs text-gray-400">{g.organization}</span>}
+                      <span className="ml-2 text-xs text-gray-400">· regular guest</span>
+                    </div>
+                    {canEdit ? (
+                      <div className="flex gap-1">
+                        {MODE_LABELS.filter((m) => m.value !== 'absent').map(({ value, label }) => (
+                          <button
+                            key={value}
+                            disabled={saving === g.id}
+                            onClick={() => addRegularGuest(g, value)}
+                            className="rounded-full border border-gray-200 bg-white px-2.5 py-0.5 text-xs font-medium text-gray-400 transition-colors hover:bg-gray-100"
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-xs text-gray-400">Not recorded</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {guestAttendees.length === 0 && pendingRegularGuests.length === 0 && !showGuestForm ? (
               <p className="text-xs text-gray-400">No guests.</p>
             ) : (
               <ul className="divide-y divide-gray-100">
                 {guestAttendees.map((a) => (
-                  <li key={a.id} className="flex items-center justify-between py-2">
-                    <div>
+                  <li key={a.id} className={`flex items-center justify-between py-2 ${saving === a.id ? 'opacity-50' : ''}`}>
+                    <div className="min-w-0 flex-1">
                       <span className="text-sm font-medium text-gray-900">{a.guest_name}</span>
                       {a.guest_title && (
                         <span className="ml-2 text-xs text-gray-600">{a.guest_title}</span>
@@ -474,15 +602,31 @@ export default function AttendanceSection({ meetingId, profiles, canEdit, commit
                         <span className="ml-2 text-xs text-gray-400">{a.guest_organization}</span>
                       )}
                     </div>
-                    {canEdit && (
-                      <button
-                        onClick={() => removeAttendee(a.id)}
-                        className="text-xs text-gray-300 hover:text-red-400"
-                        title="Remove guest"
-                      >
-                        ✕
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1">
+                      {MODE_LABELS.filter((m) => m.value !== 'absent').map(({ value, label }) => (
+                        <button
+                          key={value}
+                          disabled={!canEdit || saving === a.id}
+                          onClick={() => canEdit && a.attendance_mode !== value && setGuestMode(a.id, value)}
+                          className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors ${
+                            a.attendance_mode === value
+                              ? MODE_COLORS[value]
+                              : 'bg-white text-gray-400 hover:bg-gray-100 border border-gray-200'
+                          } disabled:cursor-default`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                      {canEdit && (
+                        <button
+                          onClick={() => removeAttendee(a.id)}
+                          className="ml-1 text-xs text-gray-300 hover:text-red-400"
+                          title="Remove guest"
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
                   </li>
                 ))}
               </ul>

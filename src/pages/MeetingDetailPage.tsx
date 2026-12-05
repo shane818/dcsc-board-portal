@@ -29,6 +29,8 @@ import { buildMeetingSummary } from '../lib/meetingSummary'
 import { findApprovedMinutesFolderId } from '../lib/approvedMinutesFolder'
 import { downloadBlob, downloadDoc, openPrintWindow, safeFilename } from '../lib/download'
 import { buildIcs } from '../lib/ics'
+import { meetingBoardProfiles, meetingInviteEmails } from '../lib/meetingInvitees'
+import { useCommitteeGuests } from '../hooks/useCommitteeGuests'
 import { org } from '../config/org'
 import NotesEditor, { sanitizeHtml } from '../components/meetings/NotesEditor'
 import { useMeetingNotes } from '../hooks/useMeetingNotes'
@@ -183,17 +185,19 @@ export default function MeetingDetailPage() {
   const { data: profiles } = useProfiles()
   const { data: allProfiles } = useAllProfiles(true)
   const { data: committeeMembers } = useCommitteeMembers(meeting?.committee_id ?? null)
-  const { data: attendees } = useMeetingAttendees(id)
+  const { data: attendees, refetch: refetchAttendees } = useMeetingAttendees(id)
+  const { data: committeeGuests } = useCommitteeGuests(meeting?.committee_id ?? null)
 
-  // Google Calendar invitees: default to the meeting's committee members; only a
-  // full-board meeting (committee_id null) invites the whole active board.
-  const calendarInviteEmails = (() => {
-    const activeIds = new Set(allProfiles.map((p) => p.id))
-    const emails = meeting?.committee_id
-      ? committeeMembers.filter((m) => activeIds.has(m.profile_id)).map((m) => m.profile.email)
-      : allProfiles.filter((p) => p.is_active).map((p) => p.email)
-    return [...new Set(emails)]
-  })()
+  // Calendar invitees: a committee meeting invites its members and regular guests
+  // (never the whole board); a full-board meeting invites every active member.
+  // Guests recorded on this meeting with an email are added either way.
+  const calendarInviteEmails = meetingInviteEmails({
+    committeeId: meeting?.committee_id,
+    committeeMembers,
+    committeeGuests,
+    activeProfiles: allProfiles.filter((p) => p.is_active),
+    attendees,
+  })
 
   const [inviteesCopied, setInviteesCopied] = useState(false)
 
@@ -238,9 +242,14 @@ export default function MeetingDetailPage() {
     }
   }
 
-  // Board profiles for attendance + voting (full profile data needed)
-  const BOARD_ROLES = new Set(['chair', 'vice_chair', 'secretary', 'treasurer', 'board_member'])
-  const boardProfiles = allProfiles.filter((p) => BOARD_ROLES.has(p.role) && p.is_active)
+  // Board profiles for voting: a committee meeting's members (plus anyone added
+  // to its attendance), not the whole board
+  const boardProfiles = meetingBoardProfiles({
+    committeeId: meeting?.committee_id,
+    committeeMembers,
+    attendees,
+    profiles: allProfiles,
+  })
 
   // Live refresh: when anyone changes agenda/action items for this meeting,
   // refetch so all viewers stay current (shrinks the concurrent-edit window).
@@ -1056,6 +1065,7 @@ export default function MeetingDetailPage() {
         profiles={allProfiles}
         canEdit={!!canEdit}
         committeeId={meeting?.committee_id ?? null}
+        onChange={refetchAttendees}
       />
       </>
     ),

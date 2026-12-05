@@ -187,6 +187,21 @@ export interface MeetingAttendee {
   guest_name: string | null
   guest_organization: string | null
   guest_title: string | null
+  /** Guests only: used to add them to the calendar invite */
+  guest_email: string | null
+  created_at: string
+  updated_at: string
+}
+
+/** A regular guest of a committee: not a portal member, but invited to its meetings. */
+export interface CommitteeGuest {
+  id: string
+  committee_id: string
+  name: string
+  email: string | null
+  title: string | null
+  organization: string | null
+  created_by: string | null
   created_at: string
   updated_at: string
 }
