@@ -19,6 +19,13 @@ import {
   STATUS_STYLE,
   todayYmd,
 } from '../lib/disclosures'
+import { answersToSubmit, validateDraft } from '../lib/disclosureForms'
+import {
+  Certifications,
+  Definitions,
+  QuestionnaireFields,
+  QuestionnaireRecord,
+} from '../components/disclosures/FormSections'
 import type { ConflictDisclosure, DisclosureCycle, DisclosureFormDef } from '../types/database'
 
 const CARD = 'rounded-xl border border-gray-200 bg-white p-6'
@@ -223,26 +230,19 @@ function DisclosureEditor({
   })
 
   const setAnswer = (k: string, v: string) => setDraft((s) => ({ ...s, answers: { ...s.answers, [k]: v } }))
-  const anyItemB = form.categories.some((c) => (draft.answers[c.key] ?? '').trim())
 
   async function sign() {
     setError(null)
-    if (draft.has_conflicts === null) return setError('Choose Item A or Item B.')
-    if (draft.has_conflicts && !anyItemB) return setError('You chose Item B, so describe at least one relationship or interest.')
-    if (draft.has_conflicts === false && form.item_a_initials && !(draft.answers.initials ?? '').trim())
-      return setError('Initial Item A to confirm you have nothing to disclose.')
-    if (form.occupation_label && !(draft.answers.occupation ?? '').trim()) return setError('Fill in Item C (your primary business or occupation).')
+    const problem = validateDraft(form, draft)
+    if (problem) return setError(problem)
     if (!agree) return setError('Tick the box to confirm you’ve read the policy and agree.')
     if (name.trim().length < 3) return setError('Type your full name.')
     if (!signature) return setError('Draw your signature in the box.')
+    if (draft.has_conflicts === null) return
     setSigning(true)
     try {
-      // Item A keeps only the initials and occupation; Item B keeps the details (no initials)
-      const { initials, ...rest } = draft.answers
-      const answers = draft.has_conflicts
-        ? rest
-        : { occupation: draft.answers.occupation ?? '', ...(form.item_a_initials ? { initials: (initials ?? '').trim() } : {}) }
-      await signDisclosure(d.id, draft.has_conflicts, answers, name.trim(), signature)
+      // Only what this form asks for: Item A drops the Item B details; Item B drops the initials
+      await signDisclosure(d.id, draft.has_conflicts, answersToSubmit(form, draft), name.trim(), signature)
       onSigned()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -267,8 +267,27 @@ function DisclosureEditor({
         <div className="text-center">
           <h2 className="text-lg font-semibold text-gray-900">{form.heading}</h2>
           <p className="text-sm text-gray-500">{form.subheading}</p>
+          {form.part_label && <p className="mt-3 text-sm font-semibold text-gray-900">{form.part_label}</p>}
         </div>
+
+        {form.position_label && (
+          <div className="mt-5">
+            <label className="block text-sm font-medium text-gray-700" htmlFor="position">
+              {form.position_label}
+            </label>
+            <input
+              id="position"
+              value={draft.answers.position ?? ''}
+              onChange={(e) => setAnswer('position', e.target.value)}
+              placeholder="e.g. Director"
+              className={`${INPUT} mt-1`}
+            />
+          </div>
+        )}
+
         <p className="mt-4 text-sm text-gray-600">{form.instructions}</p>
+        <Certifications form={form} />
+        {form.disclosure_heading && <h3 className="mt-6 text-sm font-semibold text-gray-900">{form.disclosure_heading}</h3>}
 
         <div className="mt-5 space-y-3">
           <label className={choice(draft.has_conflicts === false)}>
@@ -281,8 +300,14 @@ function DisclosureEditor({
                 onChange={() => setDraft((s) => ({ ...s, has_conflicts: false }))}
               />
               <span>
-                <span className="font-semibold text-gray-900">A. Nothing to disclose. </span>
-                <span className="text-gray-700">{form.item_a}</span>
+                {form.plain_choices ? (
+                  <span className="font-medium text-gray-900">{form.item_a}</span>
+                ) : (
+                  <>
+                    <span className="font-semibold text-gray-900">A. Nothing to disclose. </span>
+                    <span className="text-gray-700">{form.item_a}</span>
+                  </>
+                )}
               </span>
             </span>
             {form.item_a_initials && draft.has_conflicts === false && (
@@ -309,15 +334,21 @@ function DisclosureEditor({
                 onChange={() => setDraft((s) => ({ ...s, has_conflicts: true }))}
               />
               <span>
-                <span className="font-semibold text-gray-900">B. I have something to disclose. </span>
-                <span className="text-gray-700">{form.item_b_intro}</span>
+                {form.plain_choices ? (
+                  <span className="font-medium text-gray-900">{form.item_b_intro}</span>
+                ) : (
+                  <>
+                    <span className="font-semibold text-gray-900">B. I have something to disclose. </span>
+                    <span className="text-gray-700">{form.item_b_intro}</span>
+                  </>
+                )}
               </span>
             </span>
           </label>
 
           {draft.has_conflicts === true && (
             <div className="space-y-4 rounded-lg border border-gray-200 p-4">
-              <p className="text-xs text-gray-500">Fill in whichever apply. Leave the rest blank.</p>
+              {form.categories.length > 1 && <p className="text-xs text-gray-500">Fill in whichever apply. Leave the rest blank.</p>}
               {form.categories.map((c) => (
                 <div key={c.key}>
                   <label className="block text-sm font-medium text-gray-700" htmlFor={`cat-${c.key}`}>
@@ -335,6 +366,22 @@ function DisclosureEditor({
             </div>
           )}
         </div>
+
+        {(form.general_questions ?? []).map((q) => (
+          <div key={q.key} className="mt-5">
+            <label className="block text-sm font-medium text-gray-700" htmlFor={`gq-${q.key}`}>
+              {q.label}
+            </label>
+            <textarea
+              id={`gq-${q.key}`}
+              rows={3}
+              value={draft.answers[q.key] ?? ''}
+              onChange={(e) => setAnswer(q.key, e.target.value)}
+              placeholder="Write “None” if nothing applies."
+              className={`${INPUT} mt-1`}
+            />
+          </div>
+        ))}
 
         {form.occupation_label && (
           <div className="mt-5">
@@ -354,9 +401,22 @@ function DisclosureEditor({
         <p className="mt-4 text-right text-xs text-gray-400">{autosaveLabel(autosave)}</p>
       </div>
 
+      {form.questionnaire && (
+        <div className={CARD}>
+          <QuestionnaireFields q={form.questionnaire} answers={draft.answers} setAnswer={setAnswer} inputClass={INPUT} />
+          <p className="mt-4 text-right text-xs text-gray-400">{autosaveLabel(autosave)}</p>
+        </div>
+      )}
+
+      {form.definitions && (
+        <div className={CARD}>
+          <Definitions defs={form.definitions} />
+        </div>
+      )}
+
       <div className={CARD}>
         <h2 className="text-lg font-semibold text-gray-900">Sign</h2>
-        <p className="mt-3 text-sm text-gray-700">{form.attestation}</p>
+        <p className="mt-3 whitespace-pre-line text-sm text-gray-700">{form.attestation}</p>
         {cycle.policy_url && (
           <a href={cycle.policy_url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-sm text-navy hover:underline">
             Read the Conflict of Interest Policy ↗
@@ -413,6 +473,8 @@ function SignatureImage({ src, alt }: { src: string | null; alt: string }) {
 
 function SignedView({ d, form, cycle }: { d: ConflictDisclosure; form: DisclosureFormDef; cycle: DisclosureCycle }) {
   const answer = (k: string) => (d.answers?.[k] ?? '').trim()
+  // Caption under the filer's signature: their stated position, else the form's label
+  const caption = (form.position_label && answer('position')) || form.filer_label || ''
   const policy = d.form_snapshot?.policy_url ?? cycle.policy_url
   const mark = (on: boolean) => (
     <span
@@ -430,15 +492,24 @@ function SignedView({ d, form, cycle }: { d: ConflictDisclosure; form: Disclosur
         <h2 className="text-lg font-semibold text-gray-900">{form.heading}</h2>
         <p className="text-sm text-gray-500">{form.subheading}</p>
       </div>
+      {form.part_label && <p className="mt-3 text-center text-sm font-semibold text-gray-900">{form.part_label}</p>}
       <p className="mt-4 text-sm text-gray-700">
         <span className="font-medium">Name:</span> {d.filer_name}
       </p>
+      {form.position_label && (
+        <p className="mt-1 text-sm text-gray-700">
+          <span className="font-medium">{form.position_label}:</span> {answer('position') || '—'}
+        </p>
+      )}
+      <Certifications form={form} />
+      {form.disclosure_heading && <h3 className="mt-5 text-sm font-semibold text-gray-900">{form.disclosure_heading}</h3>}
 
       <div className="mt-4 space-y-3 text-sm text-gray-700">
         <p className="flex">
           {mark(d.has_conflicts === false)}
           <span>
-            <b>A.</b> {form.item_a}
+            {!form.plain_choices && <b>A. </b>}
+            {form.item_a}
             {form.item_a_initials && d.has_conflicts === false && (
               <span className="ml-2 whitespace-nowrap">
                 Initials: <span className="font-semibold text-gray-900">{(answer('initials') || '—').toUpperCase()}</span>
@@ -449,7 +520,8 @@ function SignedView({ d, form, cycle }: { d: ConflictDisclosure; form: Disclosur
         <p className="flex">
           {mark(d.has_conflicts === true)}
           <span>
-            <b>B.</b> {form.item_b_intro}
+            {!form.plain_choices && <b>B. </b>}
+            {form.item_b_intro}
           </span>
         </p>
         {d.has_conflicts === true && (
@@ -462,12 +534,28 @@ function SignedView({ d, form, cycle }: { d: ConflictDisclosure; form: Disclosur
             ))}
           </dl>
         )}
+        {(form.general_questions ?? []).map((q) => (
+          <div key={q.key}>
+            <p className="font-medium text-gray-800">{q.label}</p>
+            <p className="whitespace-pre-wrap text-gray-600">{answer(q.key) || '—'}</p>
+          </div>
+        ))}
         {form.occupation_label && (
           <p>
             <b>C.</b> {form.occupation_label} <span className="text-gray-900">{answer('occupation') || '—'}</span>
           </p>
         )}
-        <p className="pt-2">{form.attestation}</p>
+        {form.questionnaire && (
+          <div className="border-t border-gray-200 pt-4">
+            <QuestionnaireRecord q={form.questionnaire} answers={d.answers ?? {}} />
+          </div>
+        )}
+        {form.definitions && (
+          <div className="border-t border-gray-200 pt-4">
+            <Definitions defs={form.definitions} />
+          </div>
+        )}
+        <p className="whitespace-pre-line pt-2">{form.attestation}</p>
         {policy && (
           <a href={policy} target="_blank" rel="noopener noreferrer" className="text-navy hover:underline">
             Conflict of Interest Policy ↗
@@ -481,7 +569,7 @@ function SignedView({ d, form, cycle }: { d: ConflictDisclosure; form: Disclosur
           <div className="mt-1 border-t border-gray-300 pt-1 text-sm">
             <p className="font-medium text-gray-900">{d.signed_name ?? '—'}</p>
             <p className="text-xs text-gray-500">
-              {form.filer_label ? `${form.filer_label} · ` : ''}
+              {caption ? `${caption} · ` : ''}
               {d.signed_at ? `Signed ${formatStamp(d.signed_at)}` : 'Not signed yet'}
             </p>
           </div>

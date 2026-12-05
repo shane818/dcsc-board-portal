@@ -465,6 +465,43 @@ export interface DisclosureFormDef {
   filer_label?: string
   /** Line above the countersignature, e.g. the organization's legal name */
   countersign_org?: string
+
+  // ---- Optional sections (the DC SCORES form uses these) ----
+  /** Section labels, e.g. "Part I – Conflicts of Interest" */
+  part_label?: string
+  /** Asked of everyone at the top (answers.position) */
+  position_label?: string
+  /** Statements the filer certifies by signing, shown before Items A/B */
+  certifications_intro?: string
+  certifications?: string[]
+  /** Heading over the Item A / Item B choice */
+  disclosure_heading?: string
+  /** Show Items A/B as the plain wording, without the "A. Nothing to disclose." labels */
+  plain_choices?: boolean
+  /** Questions everyone answers, whether Item A or B (answers[key]) */
+  general_questions?: { key: string; label: string }[]
+  /** Yes/no questionnaire (answers[key] = 'yes' | 'no', answers[`${key}_detail`]) */
+  questionnaire?: DisclosureQuestionnaire
+  /** Reference definitions shown at the end */
+  definitions?: { heading: string; items: { term: string; text: string }[]; note?: string }
+}
+
+export interface DisclosureQuestion {
+  key: string
+  /** "Payments by DC SCORES (the “Organization”)." */
+  title: string
+  text: string
+  /** false = an open question answered in the detail box only (optional) */
+  yes_no: boolean
+  detail_label?: string
+  note?: string
+}
+
+export interface DisclosureQuestionnaire {
+  heading: string
+  intro: string
+  note?: string
+  questions: DisclosureQuestion[]
 }
 
 export interface DisclosureCycle {
