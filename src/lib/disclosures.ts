@@ -327,6 +327,7 @@ export function printDisclosure(d: ConflictDisclosure): boolean {
     `<p style="color:#555">${para(f.instructions)}</p>` +
     certs +
     (f.disclosure_heading ? `<p style="margin-top:12px"><b>${esc(f.disclosure_heading)}</b></p>` : '') +
+    (f.disclosure_intro ? `<p>${para(f.disclosure_intro)}</p>` : '') +
     `<p>${box(d.has_conflicts === false)}${f.plain_choices ? '' : '<b>A.</b> '}${para(f.item_a)}` +
     (f.item_a_initials
       ? ` <span style="white-space:nowrap">Initials: <span style="display:inline-block;min-width:40px;border-bottom:1px solid #333;text-align:center;font-weight:bold">${

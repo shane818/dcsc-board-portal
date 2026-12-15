@@ -119,6 +119,7 @@ const dcscores: DisclosureTemplate = {
       `I understand that ${entity} is charitable and in order to maintain its federal tax exemption it must engage primarily in activities that accomplish one or more of its exempt purposes and not engage in activities and transactions that provide impermissible benefits to individuals or entities.`,
     ],
     disclosure_heading: 'Conflict of Interest Disclosure',
+    disclosure_intro: `Please certify below that you either have nothing to report under ${entity}’ conflicts of interest policy, or describe below anything you believe could give rise to an actual or possible conflict of interest under the policy:`,
     plain_choices: true,
     item_a: 'I have nothing to report.',
     item_b_intro: 'I have the following matters to report.',

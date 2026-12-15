@@ -491,6 +491,8 @@ export interface DisclosureFormDef {
   certifications?: string[]
   /** Heading over the Item A / Item B choice */
   disclosure_heading?: string
+  /** Sentence under that heading, before the choices */
+  disclosure_intro?: string
   /** Show Items A/B as the plain wording, without the "A. Nothing to disclose." labels */
   plain_choices?: boolean
   /** Questions everyone answers, whether Item A or B (answers[key]) */

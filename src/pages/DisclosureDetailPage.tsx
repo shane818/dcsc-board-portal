@@ -288,6 +288,7 @@ function DisclosureEditor({
         <p className="mt-4 text-sm text-gray-600">{form.instructions}</p>
         <Certifications form={form} />
         {form.disclosure_heading && <h3 className="mt-6 text-sm font-semibold text-gray-900">{form.disclosure_heading}</h3>}
+        {form.disclosure_intro && <p className="mt-2 text-sm text-gray-700">{form.disclosure_intro}</p>}
 
         <div className="mt-5 space-y-3">
           <label className={choice(draft.has_conflicts === false)}>
@@ -503,6 +504,7 @@ function SignedView({ d, form, cycle }: { d: ConflictDisclosure; form: Disclosur
       )}
       <Certifications form={form} />
       {form.disclosure_heading && <h3 className="mt-5 text-sm font-semibold text-gray-900">{form.disclosure_heading}</h3>}
+      {form.disclosure_intro && <p className="mt-2 text-sm text-gray-700">{form.disclosure_intro}</p>}
 
       <div className="mt-4 space-y-3 text-sm text-gray-700">
         <p className="flex">
