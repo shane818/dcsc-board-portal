@@ -15,6 +15,8 @@ interface DriveViewerProps {
   source?: DriveSource
   /** Called when the viewer is closed */
   onClose: () => void
+  /** Show a labelled button (e.g. "← Back to agenda") instead of the ✕ icon */
+  closeLabel?: string
 }
 
 type PortalState =
@@ -53,7 +55,7 @@ function withNewTabLinks(html: string): string {
 /** If Google's own preview hasn't loaded by then, assume it's stuck and say so. */
 const LOAD_TIMEOUT_MS = 10000
 
-export default function DriveViewer({ url, title, source, onClose }: DriveViewerProps) {
+export default function DriveViewer({ url, title, source, onClose, closeLabel }: DriveViewerProps) {
   const parsed = parseDriveLink(url)
   const openUrl = driveOpenUrl(parsed)
   const isFile = parsed.kind === 'file'
@@ -131,6 +133,14 @@ export default function DriveViewer({ url, title, source, onClose }: DriveViewer
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-3 min-w-0">
+          {closeLabel && (
+            <button
+              onClick={onClose}
+              className="shrink-0 rounded-lg bg-navy px-3 py-1.5 text-sm font-medium text-white hover:bg-navy-dark"
+            >
+              {closeLabel}
+            </button>
+          )}
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-gray-900 truncate">
               {title ?? 'Document Viewer'}
@@ -158,15 +168,17 @@ export default function DriveViewer({ url, title, source, onClose }: DriveViewer
           >
             {openLabel}
           </a>
-          <button
-            onClick={onClose}
-            aria-label="Close viewer"
-            className="rounded-lg p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-700"
-          >
-            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
+          {!closeLabel && (
+            <button
+              onClick={onClose}
+              aria-label="Close viewer"
+              className="rounded-lg p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-700"
+            >
+              <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          )}
         </div>
       </div>
 

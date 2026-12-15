@@ -3,6 +3,8 @@ import { supabase } from '../../lib/supabase'
 import { checkDriveLink } from '../../lib/drive'
 import { isWebsiteLink, websiteHost } from '../../lib/driveLinks'
 import { openPrintWindow } from '../../lib/download'
+import DriveViewer from '../DriveViewer'
+import type { DriveSource } from '../../lib/drive'
 import { org } from '../../config/org'
 import type { AgendaItemStatus, AgendaItemWithPresenter, Meeting, MeetingFormat } from '../../types/database'
 
@@ -63,8 +65,24 @@ function esc(s: string): string {
  * A clean, read-only agenda to screen-share during the meeting, with a
  * full-screen "Present" mode and a print / save-as-PDF copy.
  */
+interface Material {
+  id: string
+  name: string
+  url: string
+}
+
+interface OpenDoc {
+  url: string
+  title: string
+  source: DriveSource
+}
+
 export default function AgendaPresentation({ meeting, items, onRefresh }: Props) {
-  const [materials, setMaterials] = useState<string[]>([])
+  const [materials, setMaterials] = useState<Material[]>([])
+  /** A document opened from the agenda; closing it returns to the agenda. */
+  const [doc, setDoc] = useState<OpenDoc | null>(null)
+  const docOpen = useRef(false)
+  const [isFullscreen, setIsFullscreen] = useState(false)
   const [attachmentNames, setAttachmentNames] = useState<Record<string, string>>({})
   const [refreshCount, setRefreshCount] = useState(0)
   const [updatedAt, setUpdatedAt] = useState(() => new Date())
@@ -72,16 +90,19 @@ export default function AgendaPresentation({ meeting, items, onRefresh }: Props)
   const [current, setCurrent] = useState<number | null>(null)
   const overlayRef = useRef<HTMLDivElement>(null)
 
-  // Meeting materials (names only) — re-read on Refresh
+  // Meeting materials — re-read on Refresh
   useEffect(() => {
     let cancelled = false
     supabase
       .from('document_references')
-      .select('filename, created_at')
+      .select('id, filename, drive_file_id, created_at')
       .eq('meeting_id', meeting.id)
       .order('created_at')
       .then(({ data }) => {
-        if (!cancelled) setMaterials((data ?? []).map((d) => d.filename as string))
+        if (!cancelled)
+          setMaterials(
+            (data ?? []).map((d) => ({ id: d.id as string, name: d.filename as string, url: d.drive_file_id as string }))
+          )
       })
     return () => {
       cancelled = true
@@ -128,21 +149,38 @@ export default function AgendaPresentation({ meeting, items, onRefresh }: Props)
   const formatLine = meeting.meeting_format ? FORMAT_LABELS[meeting.meeting_format] : null
 
   // ---- Present mode ----
+  // Read by the key and full-screen listeners below
+  useEffect(() => {
+    docOpen.current = doc !== null
+  }, [doc])
+
   const closePresent = useCallback(() => {
     setPresenting(false)
     setCurrent(null)
+    setDoc(null)
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
   }, [])
+
+  function enterFullscreen() {
+    overlayRef.current?.requestFullscreen?.().catch(() => {})
+  }
 
   function startPresent() {
     setPresenting(true)
     // Full screen once the overlay is in the page
-    requestAnimationFrame(() => overlayRef.current?.requestFullscreen?.().catch(() => {}))
+    requestAnimationFrame(enterFullscreen)
+  }
+
+  function openAgendaDoc(r: Row, i: number) {
+    setCurrent(i)
+    setDoc({ url: r.item.drive_file_url!, title: r.item.title, source: { source: 'agenda_items', id: r.item.id } })
   }
 
   useEffect(() => {
     if (!presenting) return
     const onKey = (e: KeyboardEvent) => {
+      // While a document is open, keys belong to it (Esc returns to the agenda)
+      if (docOpen.current) return
       if (e.key === 'Escape') closePresent()
       else if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === ' ') {
         e.preventDefault()
@@ -152,9 +190,13 @@ export default function AgendaPresentation({ meeting, items, onRefresh }: Props)
         setCurrent((c) => (c === null ? null : c === 0 ? null : c - 1))
       }
     }
-    // Leaving full screen (Esc) also leaves Present mode
+    // Leaving full screen (Esc) also leaves Present mode, except while a
+    // document is open: then Esc just goes back to the agenda.
     const onFs = () => {
-      if (!document.fullscreenElement) closePresent()
+      setIsFullscreen(!!document.fullscreenElement)
+      if (document.fullscreenElement) return
+      if (docOpen.current) setDoc(null)
+      else closePresent()
     }
     window.addEventListener('keydown', onKey)
     document.addEventListener('fullscreenchange', onFs)
@@ -202,7 +244,7 @@ export default function AgendaPresentation({ meeting, items, onRefresh }: Props)
       (meeting.location ? `<div style="color:#555">${esc(meeting.location)}</div>` : '') +
       `</div><h2>Agenda</h2>` +
       (rows.length ? `<table style="width:100%;border-collapse:collapse">${itemHtml}</table>` : '<p>The agenda is still being finalized.</p>') +
-      (materials.length ? `<h2>Meeting materials</h2><ul>${materials.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : '')
+      (materials.length ? `<h2>Meeting materials</h2><ul>${materials.map((m) => `<li>${esc(m.name)}</li>`).join('')}</ul>` : '')
     if (!openPrintWindow(`${meeting.title} – Agenda`, html)) {
       window.alert('Your browser blocked the print window. Allow pop-ups for this site and try again.')
     }
@@ -284,7 +326,16 @@ export default function AgendaPresentation({ meeting, items, onRefresh }: Props)
                     </p>
                   )}
                   {r.attachment && (
-                    <p className={`mt-1.5 text-gray-500 ${large ? 'text-lg' : 'text-xs'}`}>📎 {r.attachment}</p>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        openAgendaDoc(r, i)
+                      }}
+                      className={`mt-1.5 text-left font-medium text-navy underline-offset-2 hover:underline ${large ? 'text-lg' : 'text-xs'}`}
+                    >
+                      📎 {r.attachment}
+                    </button>
                   )}
                 </div>
               </li>
@@ -298,8 +349,16 @@ export default function AgendaPresentation({ meeting, items, onRefresh }: Props)
         <div className={`mt-8 ${large ? 'text-xl' : 'text-sm'}`}>
           <p className={`font-semibold uppercase tracking-wider text-gray-500 ${large ? 'text-base' : 'text-xs'}`}>Meeting materials</p>
           <ul className="mt-2 space-y-1 text-gray-700">
-            {materials.map((m, i) => (
-              <li key={i}>📄 {m}</li>
+            {materials.map((m) => (
+              <li key={m.id}>
+                <button
+                  type="button"
+                  onClick={() => setDoc({ url: m.url, title: m.name, source: { source: 'document_references', id: m.id } })}
+                  className="text-left text-navy underline-offset-2 hover:underline"
+                >
+                  📄 {m.name}
+                </button>
+              </li>
             ))}
           </ul>
         </div>
@@ -346,7 +405,18 @@ export default function AgendaPresentation({ meeting, items, onRefresh }: Props)
       {presenting && (
         <div ref={overlayRef} className="fixed inset-0 z-50 overflow-y-auto bg-white" role="dialog" aria-label="Agenda presentation">
           <div className="sticky top-0 z-10 flex items-center justify-end gap-3 border-b border-gray-200 bg-white px-6 py-3 text-sm text-gray-500">
-            <span className="hidden sm:inline">↓ / ↑ or click to highlight the current item · Esc to exit</span>
+            <span className="hidden sm:inline">
+              ↓ / ↑ or click to highlight the current item · click 📎 to open a document · Esc to exit
+            </span>
+            {!isFullscreen && (
+              <button
+                type="button"
+                onClick={enterFullscreen}
+                className="rounded-lg border border-gray-300 px-3 py-1.5 font-medium text-gray-700 hover:bg-gray-50"
+              >
+                ⛶ Full screen
+              </button>
+            )}
             <button
               type="button"
               onClick={refresh}
@@ -363,7 +433,14 @@ export default function AgendaPresentation({ meeting, items, onRefresh }: Props)
             </button>
           </div>
           {sheet(true)}
+          {/* Inside the overlay so it shows while the overlay is full screen */}
+          {doc && (
+            <DriveViewer url={doc.url} title={doc.title} source={doc.source} closeLabel="← Back to agenda" onClose={() => setDoc(null)} />
+          )}
         </div>
+      )}
+      {!presenting && doc && (
+        <DriveViewer url={doc.url} title={doc.title} source={doc.source} closeLabel="← Back to agenda" onClose={() => setDoc(null)} />
       )}
     </div>
   )
