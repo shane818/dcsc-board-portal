@@ -31,7 +31,7 @@ import { downloadBlob, downloadDoc, openPrintWindow, safeFilename } from '../lib
 import { buildIcs } from '../lib/ics'
 import { meetingBoardProfiles, meetingInviteEmails } from '../lib/meetingInvitees'
 import { useCommitteeGuests } from '../hooks/useCommitteeGuests'
-import { org } from '../config/org'
+import { org, workspaceAccount } from '../config/org'
 import NotesEditor, { sanitizeHtml } from '../components/meetings/NotesEditor'
 import { useMeetingNotes } from '../hooks/useMeetingNotes'
 import { useAutosave, autosaveLabel } from '../hooks/useAutosave'
@@ -148,7 +148,9 @@ function buildGoogleCalendarUrl(
   durationMinutes: number,
   location: string | null,
   description: string | null,
-  attendeeEmails: string[]
+  attendeeEmails: string[],
+  /** Open in this Google account (Google asks the person to sign in to it if needed) */
+  authUser?: string | null
 ): string {
   const start = new Date(meetingDate)
   const end = new Date(start.getTime() + durationMinutes * 60 * 1000)
@@ -166,6 +168,7 @@ function buildGoogleCalendarUrl(
   if (location) params.set('location', location)
   if (description) params.set('details', description)
   if (attendeeEmails.length > 0) params.set('add', attendeeEmails.join(','))
+  if (authUser) params.set('authuser', authUser)
 
   return `https://calendar.google.com/calendar/render?${params.toString()}`
 }
@@ -355,6 +358,12 @@ export default function MeetingDetailPage() {
     memberships.some(
       (m) => m.committee_id === meeting.committee_id && m.role === 'chair'
     )
+
+  // Who may send the calendar invite: officers, whoever created the meeting, and the
+  // chair of the meeting's committee
+  const canSendInvites = !!canEdit || !!isChairOfMeetingCommittee
+  // Organization address (e.g. @dcsoccerclub.org): open Google Calendar in that account
+  const inviteAccount = workspaceAccount(profile?.email)
 
   const isMinuteTaker = !!profile && !!meeting && meeting.minute_taker_id === profile.id
   // Who may START the minutes: officers, the meeting committee's chair, or the
@@ -1964,12 +1973,14 @@ export default function MeetingDetailPage() {
           <MenuButton
             label={<>📅 Calendar</>}
             items={[
-              ...(canEdit
+              ...(canSendInvites
                 ? [
                     {
                       kind: 'external' as const,
-                      label: 'Add to Google Calendar ↗',
-                      title: 'Opens a pre-filled event in your Google Calendar, with the invitees added',
+                      label: inviteAccount ? `Send invite from ${inviteAccount} ↗` : 'Add to Google Calendar ↗',
+                      title: inviteAccount
+                        ? `Opens a pre-filled event in Google Calendar as ${inviteAccount}, with the invitees added. If you aren't signed in to that account, Google asks you to sign in.`
+                        : 'Opens a pre-filled event, with the invitees added, in the Google account that is active in this browser. Check the account in the top-right corner before you send.',
                       href: buildGoogleCalendarUrl(
                         meeting.title,
                         meeting.meeting_date,
@@ -1978,7 +1989,8 @@ export default function MeetingDetailPage() {
                         [meeting.description, meeting.video_url ? `Join the video call: ${meeting.video_url}` : null]
                           .filter(Boolean)
                           .join('\n\n') || null,
-                        calendarInviteEmails
+                        calendarInviteEmails,
+                        inviteAccount
                       ),
                     },
                   ]
@@ -1989,7 +2001,7 @@ export default function MeetingDetailPage() {
                 title: 'For Outlook, Apple Calendar, Google Calendar and others',
                 onSelect: handleDownloadIcs,
               },
-              ...(canEdit && calendarInviteEmails.length > 0
+              ...(canSendInvites && calendarInviteEmails.length > 0
                 ? [
                     {
                       kind: 'button' as const,

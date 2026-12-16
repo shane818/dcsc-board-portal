@@ -27,4 +27,19 @@ export const org = {
   faviconPath: import.meta.env.VITE_ORG_FAVICON_PATH  ?? '/favicon.svg',
   accentColor: import.meta.env.VITE_ORG_ACCENT_COLOR  ?? '#C41E3A',
   fiscalYearStartMonth: fiscalYearStartMonth(),
+  // The organization's Google Workspace email domain. Someone whose portal email is
+  // on it gets "Add to Google Calendar" opened in that account (not whichever Google
+  // account is active in the browser), so invites and Meet links belong to the
+  // organization. DCSC: dcsoccerclub.org. VITE_ORG_GOOGLE_DOMAIN overrides; empty = off.
+  googleWorkspaceDomain: (
+    import.meta.env.VITE_ORG_GOOGLE_DOMAIN ?? (shortName.trim().toUpperCase() === 'DCSC' ? 'dcsoccerclub.org' : '')
+  )
+    .trim()
+    .toLowerCase(),
+}
+
+/** The person's own address on the organization's Google Workspace domain, if it is one. */
+export function workspaceAccount(email: string | null | undefined): string | null {
+  const e = (email ?? '').trim().toLowerCase()
+  return org.googleWorkspaceDomain && e.endsWith(`@${org.googleWorkspaceDomain}`) ? e : null
 }

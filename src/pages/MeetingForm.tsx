@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useCommittees } from '../hooks/useCommittees'
@@ -8,6 +8,7 @@ import { useMeeting } from '../hooks/useMeeting'
 import { useDraftMinutes, type DraftMinutesSummary } from '../hooks/useDraftMinutes'
 import { useProfiles } from '../hooks/useProfiles'
 import { supabase } from '../lib/supabase'
+import { org } from '../config/org'
 import type { MeetingFormat } from '../types/database'
 import {
   copyAgendaItems,
@@ -122,6 +123,40 @@ export default function MeetingForm() {
   const [error, setError] = useState<string | null>(null)
 
   const { data: committeeMembers } = useCommitteeMembers(committeeId || null)
+
+  // New meetings start with the video link from the last meeting of the same group
+  // (full board or committee), so a standing link owned by the organization carries
+  // forward. Only fills an empty field, or replaces a link it filled in itself.
+  const [carriedVideo, setCarriedVideo] = useState('')
+  const videoUrlRef = useRef(videoUrl)
+  const carriedVideoRef = useRef(carriedVideo)
+  useEffect(() => {
+    videoUrlRef.current = videoUrl
+    carriedVideoRef.current = carriedVideo
+  }, [videoUrl, carriedVideo])
+  useEffect(() => {
+    if (isEditMode || sourceId) return
+    let cancelled = false
+    let q = supabase
+      .from('meetings')
+      .select('video_url')
+      .not('video_url', 'is', null)
+      .order('meeting_date', { ascending: false })
+      .limit(1)
+    q = committeeId ? q.eq('committee_id', committeeId) : q.is('committee_id', null)
+    q.then(({ data }) => {
+      if (cancelled) return
+      const link = (data?.[0] as { video_url: string } | undefined)?.video_url ?? ''
+      const current = videoUrlRef.current.trim()
+      if (current !== '' && current !== carriedVideoRef.current) return
+      setVideoUrl(link)
+      setCarriedVideo(link)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [committeeId, isEditMode, sourceId])
+  const groupName = committeeId ? allCommittees.find((c) => c.id === committeeId)?.name ?? 'committee' : 'full-board'
 
   // Populate the form when editing (once the meeting has loaded)
   if (existingMeeting && !initialized) {
@@ -588,6 +623,14 @@ export default function MeetingForm() {
                   {videoInvalid
                     ? "That doesn't look like a web address."
                     : 'Shown as a "Join video call" button on the meeting page and added to calendar invites.'}
+                  {!videoInvalid && carriedVideo && videoUrl === carriedVideo && ` Same link as the last ${groupName} meeting.`}
+                  {!videoInvalid && org.googleWorkspaceDomain && (
+                    <>
+                      {' '}
+                      Create it from an @{org.googleWorkspaceDomain} account: Google Meet links from personal Gmail
+                      accounts end group calls after 60 minutes.
+                    </>
+                  )}
                 </p>
               </div>
             )}
