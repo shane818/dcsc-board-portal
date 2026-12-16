@@ -8,6 +8,8 @@ import type { DriveSource } from '../../lib/drive'
 import { org } from '../../config/org'
 import type { AgendaItemStatus, AgendaItemWithPresenter, Meeting, MeetingFormat } from '../../types/database'
 
+const BAR_HIDDEN_KEY = 'agendaPresentBarHidden'
+
 interface Props {
   meeting: Meeting & { committee?: { name: string } | null }
   items: AgendaItemWithPresenter[]
@@ -89,6 +91,22 @@ export default function AgendaPresentation({ meeting, items, onRefresh }: Props)
   const [presenting, setPresenting] = useState(false)
   const [current, setCurrent] = useState<number | null>(null)
   const overlayRef = useRef<HTMLDivElement>(null)
+  // Present-mode bars (agenda toolbar and document header) can be hidden; remembered in this browser
+  const [barHidden, setBarHidden] = useState(() => {
+    try {
+      return localStorage.getItem(BAR_HIDDEN_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  const changeBarHidden = useCallback((hidden: boolean) => {
+    setBarHidden(hidden)
+    try {
+      localStorage.setItem(BAR_HIDDEN_KEY, hidden ? '1' : '0')
+    } catch {
+      // storage unavailable: still applies for this presentation
+    }
+  }, [])
 
   // Meeting materials — re-read on Refresh
   useEffect(() => {
@@ -404,6 +422,24 @@ export default function AgendaPresentation({ meeting, items, onRefresh }: Props)
 
       {presenting && (
         <div ref={overlayRef} className="fixed inset-0 z-50 overflow-y-auto bg-white" role="dialog" aria-label="Agenda presentation">
+          {barHidden ? (
+            <div className="fixed right-3 top-3 z-20 flex gap-2 opacity-50 transition-opacity hover:opacity-100 focus-within:opacity-100">
+              <button
+                type="button"
+                onClick={() => changeBarHidden(false)}
+                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 shadow hover:bg-gray-50"
+              >
+                Show bar
+              </button>
+              <button
+                type="button"
+                onClick={closePresent}
+                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 shadow hover:bg-gray-50"
+              >
+                Exit
+              </button>
+            </div>
+          ) : (
           <div className="sticky top-0 z-10 flex items-center justify-end gap-3 border-b border-gray-200 bg-white px-6 py-3 text-sm text-gray-500">
             <span className="hidden sm:inline">
               ↓ / ↑ or click to highlight the current item · click 📎 to open a document · Esc to exit
@@ -426,16 +462,33 @@ export default function AgendaPresentation({ meeting, items, onRefresh }: Props)
             </button>
             <button
               type="button"
+              onClick={() => changeBarHidden(true)}
+              title="Hide this bar to give the agenda more room"
+              className="rounded-lg border border-gray-300 px-3 py-1.5 font-medium text-gray-700 hover:bg-gray-50"
+            >
+              Hide bar
+            </button>
+            <button
+              type="button"
               onClick={closePresent}
               className="rounded-lg border border-gray-300 px-3 py-1.5 font-medium text-gray-700 hover:bg-gray-50"
             >
               Exit
             </button>
           </div>
+          )}
           {sheet(true)}
           {/* Inside the overlay so it shows while the overlay is full screen */}
           {doc && (
-            <DriveViewer url={doc.url} title={doc.title} source={doc.source} closeLabel="← Back to agenda" onClose={() => setDoc(null)} />
+            <DriveViewer
+              url={doc.url}
+              title={doc.title}
+              source={doc.source}
+              closeLabel="← Back to agenda"
+              onClose={() => setDoc(null)}
+              barHidden={barHidden}
+              onBarHiddenChange={changeBarHidden}
+            />
           )}
         </div>
       )}

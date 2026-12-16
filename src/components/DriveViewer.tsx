@@ -17,6 +17,12 @@ interface DriveViewerProps {
   onClose: () => void
   /** Show a labelled button (e.g. "← Back to agenda") instead of the ✕ icon */
   closeLabel?: string
+  /**
+   * Give the header a "Hide bar" button (used when presenting). While hidden the
+   * document fills the screen and a small faded button in the corner brings it back.
+   */
+  barHidden?: boolean
+  onBarHiddenChange?: (hidden: boolean) => void
 }
 
 type PortalState =
@@ -55,7 +61,8 @@ function withNewTabLinks(html: string): string {
 /** If Google's own preview hasn't loaded by then, assume it's stuck and say so. */
 const LOAD_TIMEOUT_MS = 10000
 
-export default function DriveViewer({ url, title, source, onClose, closeLabel }: DriveViewerProps) {
+export default function DriveViewer({ url, title, source, onClose, closeLabel, barHidden, onBarHiddenChange }: DriveViewerProps) {
+  const hideBar = !!onBarHiddenChange && !!barHidden
   const parsed = parseDriveLink(url)
   const openUrl = driveOpenUrl(parsed)
   const isFile = parsed.kind === 'file'
@@ -127,7 +134,30 @@ export default function DriveViewer({ url, title, source, onClose, closeLabel }:
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black/70" onClick={onClose}>
+      {hideBar && onBarHiddenChange && (
+        <div
+          className="absolute left-3 top-3 z-20 flex gap-2 opacity-50 transition-opacity hover:opacity-100 focus-within:opacity-100"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg bg-navy px-3 py-1.5 text-sm font-medium text-white shadow hover:bg-navy-dark"
+          >
+            {closeLabel ?? 'Close'}
+          </button>
+          <button
+            type="button"
+            onClick={() => onBarHiddenChange(false)}
+            className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 shadow hover:bg-gray-50"
+          >
+            Show bar
+          </button>
+        </div>
+      )}
+
       {/* Header */}
+      {!hideBar && (
       <div
         className="flex items-center justify-between bg-white px-6 py-3 shadow-sm"
         onClick={(e) => e.stopPropagation()}
@@ -168,6 +198,16 @@ export default function DriveViewer({ url, title, source, onClose, closeLabel }:
           >
             {openLabel}
           </a>
+          {onBarHiddenChange && (
+            <button
+              type="button"
+              onClick={() => onBarHiddenChange(true)}
+              title="Hide this bar so the document fills the screen"
+              className="border border-gray-300 bg-white rounded-lg px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+            >
+              Hide bar
+            </button>
+          )}
           {!closeLabel && (
             <button
               onClick={onClose}
@@ -181,6 +221,7 @@ export default function DriveViewer({ url, title, source, onClose, closeLabel }:
           )}
         </div>
       </div>
+      )}
 
       {parsed.kind === 'folder' ? (
         <CenteredCard onClick={(e) => e.stopPropagation()}>
@@ -202,7 +243,7 @@ export default function DriveViewer({ url, title, source, onClose, closeLabel }:
           <div className="h-8 w-8 animate-spin rounded-full border-4 border-white border-t-transparent" />
         </div>
       ) : portal.status === 'ready' && !isOfficeFile ? (
-        <div className="flex-1 p-1 sm:p-4" onClick={(e) => e.stopPropagation()}>
+        <div className={`flex-1 ${hideBar ? '' : 'p-1 sm:p-4'}`} onClick={(e) => e.stopPropagation()}>
           {portal.kind === 'html' ? (
             <iframe
               srcDoc={portal.html}
@@ -223,6 +264,7 @@ export default function DriveViewer({ url, title, source, onClose, closeLabel }:
       ) : (
         <>
           {/* Fallback: Google's own preview, which needs the viewer's own Google access. */}
+          {!hideBar && (
           <div
             className={`px-6 py-2 text-xs ${timedOut && !frameLoaded ? 'bg-amber-50 text-amber-800' : 'bg-gray-50 text-gray-600'}`}
             onClick={(e) => e.stopPropagation()}
@@ -250,8 +292,9 @@ export default function DriveViewer({ url, title, source, onClose, closeLabel }:
             </a>{' '}
             instead.
           </div>
+          )}
 
-          <div className="relative flex-1 p-1 sm:p-4" onClick={(e) => e.stopPropagation()}>
+          <div className={`relative flex-1 ${hideBar ? '' : 'p-1 sm:p-4'}`} onClick={(e) => e.stopPropagation()}>
             {!frameLoaded && (
               <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
                 <div className="h-8 w-8 animate-spin rounded-full border-4 border-navy border-t-transparent" />
