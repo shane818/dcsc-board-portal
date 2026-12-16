@@ -1,6 +1,7 @@
 import { supabase } from './supabase'
 import { openPrintWindow } from './download'
 import { org } from '../config/org'
+import { disclosureDocumentHtml } from '../../supabase/functions/_shared/disclosureDocument.ts'
 import type {
   ConflictDisclosure,
   DisclosureCycle,
@@ -176,6 +177,49 @@ export async function countersign(id: string, name: string, signature: string, n
   fail(error)
 }
 
+/** Sets (or clears, with null) the Drive folder where countersigned disclosures are saved. */
+export async function setArchiveFolder(cycleId: string, folderId: string | null) {
+  const { error } = await supabase.rpc('set_disclosure_archive_folder', { p_cycle_id: cycleId, p_folder_id: folderId })
+  fail(error)
+}
+
+/** What the follow-up function did (or why it skipped a step). */
+export interface FollowupResult {
+  conflict_flag?: string
+  archive?: string
+  archive_error?: string
+  copies?: string
+}
+
+/**
+ * Runs the steps due after signing: flags a reported conflict to the Executive
+ * Committee and, once countersigned, saves the PDF to Drive and emails the copy.
+ * Each step runs once; calling again retries only what didn't happen.
+ */
+export async function runDisclosureFollowup(id: string): Promise<FollowupResult> {
+  const { data: s } = await supabase.auth.getSession()
+  const token = s.session?.access_token
+  if (!token) throw new Error('Please sign in again')
+  const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/disclosure-followup`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      disclosure_id: id,
+      portal_url: window.location.origin,
+      logo_url: new URL(org.logoPath, window.location.origin).href,
+      org_name: org.shortName,
+    }),
+  })
+  let body: FollowupResult & { error?: string } = {}
+  try {
+    body = await res.json()
+  } catch {
+    /* not JSON */
+  }
+  if (!res.ok) throw new Error(body.error ?? `Follow-up failed (${res.status})`)
+  return body
+}
+
 /** Emails everyone in the cycle who hasn't signed yet. */
 export async function sendReminders(cycleId: string): Promise<{ sent: number; failed: string[]; skipped: number }> {
   const { data: s } = await supabase.auth.getSession()
@@ -252,109 +296,12 @@ export function isOutstanding(r: Pick<DisclosureTrackerRow, 'status' | 'version'
 
 // ---- Printable copy ----
 
-function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-}
-
-function para(s: string): string {
-  return esc(s).replace(/\n/g, '<br>')
-}
-
 /** Opens the signed disclosure as a printable page (Save as PDF from the print dialog). */
 export function printDisclosure(d: ConflictDisclosure): boolean {
-  const snap = d.form_snapshot
-  if (!snap) return false
-  const f = snap.form
-  const box = (on: boolean) =>
-    `<span style="display:inline-block;width:14px;height:14px;border:1.5px solid #333;text-align:center;line-height:13px;font-size:11px;margin-right:6px">${on ? '✓' : ''}</span>`
-  const answer = (k: string) => (d.answers?.[k] ?? '').trim()
-  const cats = f.categories
-    .map(
-      (c) =>
-        `<div style="margin:8px 0 0 22px"><div style="font-weight:bold">${esc(c.label)}</div>` +
-        `<div style="margin-top:2px;min-height:16px;border-bottom:1px solid #ccc">${d.has_conflicts && answer(c.key) ? para(answer(c.key)) : '&nbsp;'}</div></div>`
-    )
-    .join('')
-  const certs = f.certifications?.length
-    ? `<p style="margin-top:12px"><b>Certification</b><br>${esc(f.certifications_intro ?? '')}</p>` +
-      `<ol style="margin-top:4px">${f.certifications.map((c) => `<li>${esc(c)}</li>`).join('')}</ol>`
-    : ''
-  const general = (f.general_questions ?? [])
-    .map(
-      (q) =>
-        `<div style="margin-top:12px"><div style="font-weight:bold">${esc(q.label)}</div>` +
-        `<div style="margin-top:2px;min-height:16px;border-bottom:1px solid #ccc">${para(answer(q.key)) || '&nbsp;'}</div></div>`
-    )
-    .join('')
-  const qn = f.questionnaire
-  const questionnaire = qn
-    ? `<h2 style="font-size:13pt;margin-top:22px">${esc(qn.heading)}</h2><p style="color:#555">${para(qn.intro)}</p>` +
-      (qn.note ? `<p style="color:#555;font-size:9pt">${para(qn.note)}</p>` : '') +
-      qn.questions
-        .map(
-          (q, i) =>
-            `<div style="margin-top:10px"><b>${i + 1}. ${esc(q.title)}</b> ${para(q.text)}` +
-            (q.yes_no ? `<div style="margin-top:4px">ANSWER: ${box(answer(q.key) === 'yes')}YES &nbsp; ${box(answer(q.key) === 'no')}NO</div>` : '') +
-            ((!q.yes_no || answer(q.key) === 'yes') && q.detail_label
-              ? `<div style="margin-top:4px">${esc(q.detail_label)}</div><div style="min-height:16px;border-bottom:1px solid #ccc">${para(answer(`${q.key}_detail`)) || '&nbsp;'}</div>`
-              : '') +
-            (q.note ? `<div style="color:#555;font-size:9pt;margin-top:4px">${para(q.note)}</div>` : '') +
-            `</div>`
-        )
-        .join('')
-    : ''
-  const definitions = f.definitions
-    ? `<h2 style="font-size:13pt;margin-top:22px">${esc(f.definitions.heading)}</h2>` +
-      f.definitions.items.map((t) => `<p style="font-size:9.5pt">“${esc(t.term)}” ${para(t.text)}</p>`).join('') +
-      (f.definitions.note ? `<p style="font-size:9.5pt">☒ ${esc(f.definitions.note)}</p>` : '')
-    : ''
-  const caption = (f.position_label && answer('position')) || f.filer_label || 'Disclosing party'
-  const sigBlock = (title: string, img: string | null, name: string | null, when: string | null, above = '') =>
-    `<td style="width:50%;vertical-align:bottom;padding:12px 16px 0 0">` +
-    (above ? `<div style="font-size:10pt;margin-bottom:2px">${esc(above)}</div>` : '') +
-    (img ? `<img src="${img}" alt="" style="height:60px;max-width:100%">` : '<div style="height:60px"></div>') +
-    `<div style="border-top:1px solid #333;padding-top:4px"><b>${esc(name ?? '')}</b><br>${esc(title)}` +
-    (when ? `<br><span style="color:#555">Signed ${esc(formatStamp(when))}</span>` : '') +
-    `</div></td>`
-  const html =
-    `<div style="text-align:center;margin-bottom:12px">` +
-    `<img src="${esc(new URL(org.logoPath, window.location.origin).href)}" alt="" style="height:52px"><br>` +
-    `<h1 style="margin:8px 0 2px">${esc(f.heading)}</h1><div>${esc(f.subheading)}</div>` +
-    (f.part_label ? `<div style="font-weight:bold;margin-top:6px">${esc(f.part_label)}</div>` : '') +
-    `<div style="color:#555;font-size:10pt;margin-top:4px">${esc(snap.title)}${d.version > 1 ? ` · Update (version ${d.version})` : ''}</div></div>` +
-    `<p><b>Name:</b> ${esc(d.filer_name)}</p>` +
-    (f.position_label ? `<p><b>${esc(f.position_label)}:</b> ${esc(answer('position'))}</p>` : '') +
-    `<p style="color:#555">${para(f.instructions)}</p>` +
-    certs +
-    (f.disclosure_heading ? `<p style="margin-top:12px"><b>${esc(f.disclosure_heading)}</b></p>` : '') +
-    (f.disclosure_intro ? `<p>${para(f.disclosure_intro)}</p>` : '') +
-    `<p>${box(d.has_conflicts === false)}${f.plain_choices ? '' : '<b>A.</b> '}${para(f.item_a)}` +
-    (f.item_a_initials
-      ? ` <span style="white-space:nowrap">Initials: <span style="display:inline-block;min-width:40px;border-bottom:1px solid #333;text-align:center;font-weight:bold">${
-          d.has_conflicts === false ? esc(answer('initials').toUpperCase()) || '&nbsp;' : '&nbsp;'
-        }</span></span>`
-      : '') +
-    `</p>` +
-    `<p style="margin-top:12px">${box(d.has_conflicts === true)}${f.plain_choices ? '' : '<b>B.</b> '}${para(f.item_b_intro)}</p>${cats}` +
-    general +
-    (f.occupation_label
-      ? `<p style="margin-top:14px"><b>C.</b> ${esc(f.occupation_label)} ${esc(answer('occupation')) || '&nbsp;'}</p>`
-      : '') +
-    questionnaire +
-    definitions +
-    `<p style="margin-top:14px">${para(f.attestation)}</p>` +
-    (snap.policy_url ? `<p style="color:#555;font-size:10pt">Policy: ${esc(snap.policy_url)}</p>` : '') +
-    `<table style="width:100%;border-collapse:collapse;margin-top:10px"><tr>` +
-    sigBlock(caption, d.signature, d.signed_name, d.signed_at) +
-    sigBlock(
-      d.countersign_title ?? f.countersign_label,
-      d.countersign_signature,
-      d.countersign_name,
-      d.countersigned_at,
-      f.countersign_org ?? ''
-    ) +
-    `</tr></table>` +
-    (d.review_notes ? `<p style="margin-top:14px"><b>Review notes:</b> ${para(d.review_notes)}</p>` : '') +
-    `<p style="margin-top:18px;color:#777;font-size:9pt">Signed electronically in the ${esc(org.shortName)} Board Portal. Record ID ${esc(d.id)}.</p>`
-  return openPrintWindow(`${d.filer_name} – ${snap.title}`, html)
+  const html = disclosureDocumentHtml(d, {
+    logoUrl: new URL(org.logoPath, window.location.origin).href,
+    portalName: org.shortName,
+  })
+  if (!html || !d.form_snapshot) return false
+  return openPrintWindow(`${d.filer_name} – ${d.form_snapshot.title}`, html)
 }

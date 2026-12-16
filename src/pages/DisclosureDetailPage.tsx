@@ -12,6 +12,7 @@ import {
   isSigned,
   listVersions,
   printDisclosure,
+  runDisclosureFollowup,
   saveDraft,
   signDisclosure,
   startUpdate,
@@ -27,6 +28,7 @@ import {
   QuestionnaireRecord,
 } from '../components/disclosures/FormSections'
 import type { ConflictDisclosure, DisclosureCycle, DisclosureFormDef } from '../types/database'
+import type { FollowupResult } from '../lib/disclosures'
 
 const CARD = 'rounded-xl border border-gray-200 bg-white p-6'
 const LABEL = 'text-xs font-semibold uppercase tracking-wide text-gray-500'
@@ -173,6 +175,8 @@ export default function DisclosureDetailPage() {
             )}
           </div>
 
+          {isReviewer && isSigned(d.status) && <FollowupStatus d={d} cycle={cycle} onChanged={load} />}
+
           {isReviewer && !mine && d.status === 'signed' && (
             <CountersignPanel d={d} defaultName={profile.full_name} onDone={load} />
           )}
@@ -182,6 +186,110 @@ export default function DisclosureDetailPage() {
             </div>
           )}
         </>
+      )}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// After signing: Executive Committee flag, Drive copy, emailed copies
+// ---------------------------------------------------------------------------
+
+function explainFollowup(r: FollowupResult): string[] {
+  const out: string[] = []
+  if (r.archive === 'failed')
+    out.push(
+      `Couldn’t save to Google Drive: ${r.archive_error ?? 'unknown error'}. Check that the folder is in a shared drive and shared with the portal as Editor.`
+    )
+  if (r.archive === 'no_folder') out.push('No Google Drive folder is set for this cycle. Set one on the Disclosures page.')
+  if (r.copies === 'email_not_set_up' || r.conflict_flag === 'email_not_set_up')
+    out.push('Email isn’t set up on this portal yet, so no emails were sent.')
+  if (r.copies === 'failed' || r.conflict_flag === 'failed') out.push('The email service refused the message. Try again later.')
+  if (r.copies === 'no_recipients') out.push('No Executive Director or Nominating & Governance chair was found to email.')
+  if (r.conflict_flag === 'no_executive_committee') out.push('No Executive Committee members were found to notify.')
+  if (out.length === 0) out.push('Done.')
+  return out
+}
+
+function FollowupStatus({ d, cycle, onChanged }: { d: ConflictDisclosure; cycle: DisclosureCycle; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<string[] | null>(null)
+  const countersigned = d.status === 'countersigned'
+  const pending =
+    (d.has_conflicts === true && !d.conflict_flagged_at) || (countersigned && (!d.archived_file_id || !d.copies_sent_at))
+
+  async function retry() {
+    setBusy(true)
+    setMessage(null)
+    try {
+      setMessage(explainFollowup(await runDisclosureFollowup(d.id)))
+      onChanged()
+    } catch (e) {
+      setMessage([e instanceof Error ? e.message : String(e)])
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const row = (done: boolean, text: React.ReactNode) => (
+    <li className="flex gap-2">
+      <span className={done ? 'text-green-600' : 'text-gray-400'}>{done ? '✓' : '○'}</span>
+      <span>{text}</span>
+    </li>
+  )
+
+  return (
+    <div className={CARD}>
+      <h2 className="text-sm font-semibold text-gray-900">After signing</h2>
+      <ul className="mt-2 space-y-1 text-sm text-gray-700">
+        {d.has_conflicts === true &&
+          row(
+            !!d.conflict_flagged_at,
+            d.conflict_flagged_at
+              ? `Executive Committee notified of the reported conflict · ${formatStamp(d.conflict_flagged_at)}`
+              : 'Executive Committee not yet notified of the reported conflict'
+          )}
+        {countersigned &&
+          row(
+            !!d.archived_file_url,
+            d.archived_file_url ? (
+              <>
+                Saved to Google Drive · {formatStamp(d.archived_at ?? null)} ·{' '}
+                <a href={d.archived_file_url} target="_blank" rel="noopener noreferrer" className="text-navy hover:underline">
+                  Open ↗
+                </a>
+              </>
+            ) : cycle.archive_folder_id ? (
+              'Not saved to Google Drive yet'
+            ) : (
+              'Not saved to Google Drive: no folder is set for this cycle (Disclosures page)'
+            )
+          )}
+        {countersigned &&
+          row(
+            !!d.copies_sent_at,
+            d.copies_sent_at
+              ? `Copy emailed to the Executive Director and the Nominating & Governance chair · ${formatStamp(d.copies_sent_at)}`
+              : 'Copy not yet emailed to the Executive Director and the Nominating & Governance chair'
+          )}
+        {!countersigned && d.has_conflicts !== true && row(false, 'Saved to Google Drive and emailed once it is countersigned')}
+      </ul>
+      {pending && (
+        <button
+          type="button"
+          onClick={retry}
+          disabled={busy}
+          className="mt-3 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+        >
+          {busy ? 'Working…' : 'Try again'}
+        </button>
+      )}
+      {message && (
+        <ul className="mt-2 space-y-0.5 text-xs text-gray-600">
+          {message.map((m) => (
+            <li key={m}>{m}</li>
+          ))}
+        </ul>
       )}
     </div>
   )
@@ -243,6 +351,8 @@ function DisclosureEditor({
     try {
       // Only what this form asks for: Item A drops the Item B details; Item B drops the initials
       await signDisclosure(d.id, draft.has_conflicts, answersToSubmit(form, draft), name.trim(), signature)
+      // A reported conflict is flagged to the Executive Committee (without the answers)
+      if (draft.has_conflicts) await runDisclosureFollowup(d.id).catch(() => null)
       onSigned()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -616,6 +726,7 @@ function CountersignPanel({
   const [name, setName] = useState(defaultName)
   const [signature, setSignature] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   async function submit() {
@@ -626,6 +737,9 @@ function CountersignPanel({
     setBusy(true)
     try {
       await countersign(d.id, name.trim(), signature, notes.trim() || null)
+      setSaving(true)
+      // Save the PDF to Drive and email the copy; a failure shows on the record with "Try again"
+      await runDisclosureFollowup(d.id).catch(() => null)
       onDone()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -638,7 +752,7 @@ function CountersignPanel({
       <h2 className="text-lg font-semibold text-gray-900">Countersign as reviewer</h2>
       <p className="mt-1 text-sm text-gray-600">
         {d.has_conflicts
-          ? `${d.filer_name} reported a possible conflict. Record how it was reviewed or will be handled (for example, recusal from related votes), then countersign.`
+          ? `${d.filer_name} reported a possible conflict, and the Executive Committee has been asked to decide how it is handled. Record the committee’s decision (for example, recusal from related votes), then countersign.`
           : `${d.filer_name} reported nothing to disclose. Countersign to confirm you’ve received and reviewed it.`}
       </p>
       <div className="mt-4 space-y-4">
@@ -663,7 +777,7 @@ function CountersignPanel({
         disabled={busy}
         className="mt-4 rounded-lg bg-navy px-5 py-2.5 text-sm font-medium text-white hover:bg-navy-dark disabled:opacity-50"
       >
-        {busy ? 'Countersigning…' : 'Countersign'}
+        {saving ? 'Saving the signed copy…' : busy ? 'Countersigning…' : 'Countersign'}
       </button>
     </div>
   )

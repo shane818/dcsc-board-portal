@@ -74,6 +74,16 @@ Workspace/Shared Drive. Ownership doesn't matter; only the sharing does.
 
 ---
 
+## Signed conflict-of-interest forms
+
+When a reviewer countersigns a conflict-of-interest disclosure, the `disclosure-followup` Edge Function:
+
+1. saves a PDF of the signed form to the cycle's Drive folder (Disclosures page → "Google Drive folder for signed forms");
+2. emails that PDF to the Executive Director (the profile whose job title is "Executive Director") and the chair of the Nominating and Governance committee;
+3. if the form reports a possible conflict, emails the Executive Committee (without the answers) right after the member signs.
+
+The folder must be in a **shared drive** (service accounts can't own files in My Drive) and shared with the portal's address as **Editor**. Emails need the `RESEND_API_KEY` secret; until it's set, the Drive copy is still saved and the emails are retried from the form's "After signing" box. Each step runs once and is recorded on the disclosure.
+
 ## Setting up Google integration for a NEW organization
 
 If you ever stand up a third portal (or re-do one), here's the full sequence.

@@ -530,6 +530,8 @@ export interface DisclosureCycle {
   opens_on: string
   due_on: string
   reviewer_ids: string[]
+  /** Google Drive folder where countersigned disclosures are saved as PDFs */
+  archive_folder_id?: string | null
   created_by: string | null
   created_at: string
 }
@@ -556,6 +558,12 @@ export interface ConflictDisclosure {
   countersigned_at: string | null
   review_notes: string | null
   reminded_at: string | null
+  /** Set by the disclosure-followup function */
+  archived_file_id?: string | null
+  archived_file_url?: string | null
+  archived_at?: string | null
+  copies_sent_at?: string | null
+  conflict_flagged_at?: string | null
   created_at: string
   updated_at: string
 }

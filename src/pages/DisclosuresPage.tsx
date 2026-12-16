@@ -18,11 +18,14 @@ import {
   openCycle,
   removeFiler,
   sendReminders,
+  setArchiveFolder,
   STATUS_LABEL,
   STATUS_STYLE,
   todayYmd,
   trackerLabel,
 } from '../lib/disclosures'
+import { parseDriveLink } from '../lib/driveLinks'
+import { getPortalEmail } from '../lib/drive'
 import { fiscalYearStartText, suggestedCycleDates, templatesFor } from '../lib/disclosureForms'
 import type { BoardRole, ConflictDisclosure, DisclosureCycle, DisclosureTrackerRow } from '../types/database'
 
@@ -56,6 +59,17 @@ async function listActivePeople(): Promise<Person[]> {
     .order('full_name')
   if (error) throw new Error(error.message)
   return (data ?? []) as Person[]
+}
+
+/** Chairs of the Nominating and Governance committee (reviewers by default). */
+async function governanceChairIds(): Promise<Set<string>> {
+  const { data, error } = await supabase
+    .from('committee_memberships')
+    .select('profile_id, committee:committees(name, is_active)')
+    .eq('role', 'chair')
+  if (error) return new Set()
+  const rows = (data ?? []) as unknown as { profile_id: string; committee: { name: string; is_active: boolean } | null }[]
+  return new Set(rows.filter((r) => r.committee?.is_active && /governance/i.test(r.committee.name)).map((r) => r.profile_id))
 }
 
 function roleLabel(p: Person): string {
@@ -214,6 +228,132 @@ export default function DisclosuresPage() {
 
       {/* Tracker */}
       {manageable.length > 0 && <Tracker cycles={manageable} isOfficer={isOfficer} myId={profile.id} onChanged={load} />}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Where countersigned disclosures are saved (officers and reviewers)
+// ---------------------------------------------------------------------------
+
+function ArchiveFolderSetting({ cycle, onChanged }: { cycle: DisclosureCycle; onChanged: () => void }) {
+  const current = cycle.archive_folder_id ?? null
+  const [editing, setEditing] = useState(false)
+  const [value, setValue] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [portalEmail, setPortalEmail] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (editing || !current) getPortalEmail().then(setPortalEmail)
+  }, [editing, current])
+
+  async function save(folderId: string | null) {
+    setBusy(true)
+    setError(null)
+    try {
+      await setArchiveFolder(cycle.id, folderId)
+      setEditing(false)
+      setValue('')
+      onChanged()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function submit() {
+    const parsed = parseDriveLink(value)
+    const id =
+      parsed.kind === 'folder'
+        ? parsed.folderId
+        : parsed.kind === 'file' && parsed.fileId === value.trim()
+          ? parsed.fileId // a bare folder ID
+          : null
+    if (!id) return setError('Paste the link to a Google Drive folder (in Drive: right-click the folder → Share → Copy link).')
+    save(id)
+  }
+
+  const shareHelp = (
+    <p className="mt-1 text-xs text-gray-500">
+      The folder must be in a shared drive and shared with the portal
+      {portalEmail ? (
+        <>
+          {' '}
+          (<span className="font-medium text-gray-700">{portalEmail}</span>)
+        </>
+      ) : null}{' '}
+      as <b>Editor</b>. Anyone with access to the folder can read the signed forms, so keep its sharing narrow.
+    </p>
+  )
+
+  return (
+    <div className="mt-4 rounded-lg border border-gray-200 p-4">
+      <p className={LABEL}>Google Drive folder for signed forms</p>
+      {!editing ? (
+        <div className="mt-1 text-sm text-gray-700">
+          {current ? (
+            <>
+              <a
+                href={`https://drive.google.com/drive/folders/${current}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-navy hover:underline"
+              >
+                Open folder ↗
+              </a>
+              <span className="text-gray-500">
+                {' '}
+                · Each countersigned form is saved here as a PDF and emailed to the Executive Director and the
+                Nominating &amp; Governance chair.
+              </span>
+            </>
+          ) : (
+            <span className="text-gray-500">
+              Not set. Countersigned forms stay in the portal only until a folder is chosen.
+            </span>
+          )}
+          <div className="mt-2 flex gap-2">
+            <button type="button" onClick={() => setEditing(true)} className={BTN}>
+              {current ? 'Change folder' : 'Choose folder'}
+            </button>
+            {current && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  if (window.confirm('Stop saving countersigned forms to this folder? Files already saved stay there.')) save(null)
+                }}
+                className={BTN}
+              >
+                Remove
+              </button>
+            )}
+          </div>
+          {current && shareHelp}
+        </div>
+      ) : (
+        <div className="mt-2">
+          <input
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            placeholder="Paste the folder's link (in Drive: Share → Copy link)"
+            className={INPUT}
+            autoFocus
+          />
+          {shareHelp}
+          <div className="mt-2 flex gap-2">
+            <button type="button" onClick={submit} disabled={busy || !value.trim()} className={BTN_PRIMARY}>
+              {busy ? 'Saving…' : 'Save'}
+            </button>
+            <button type="button" onClick={() => { setEditing(false); setError(null) }} className={BTN}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+      {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
     </div>
   )
 }
@@ -380,6 +520,8 @@ function Tracker({
           </div>
         </div>
       </div>
+
+      <ArchiveFolderSetting cycle={cycle} onChanged={onChanged} />
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <button type="button" onClick={remind} disabled={busy || outstanding.length === 0} className={BTN}>
@@ -599,11 +741,12 @@ function OpenCycleForm({ onCancel, onOpened }: { onCancel: () => void; onOpened:
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    listActivePeople()
-      .then((p) => {
+    Promise.all([listActivePeople(), governanceChairIds()])
+      .then(([p, govChairs]) => {
         setPeople(p)
-        // Reviewers: Board Chair + Executive Director. Filers: the board + the Executive Director.
-        setReviewers(new Set(p.filter((x) => x.role === 'chair' || isExecutiveDirector(x)).map((x) => x.id)))
+        // Reviewers: Board Chair, Executive Director and the Nominating & Governance chair.
+        // Filers: the board + the Executive Director.
+        setReviewers(new Set(p.filter((x) => x.role === 'chair' || isExecutiveDirector(x) || govChairs.has(x.id)).map((x) => x.id)))
         setFilers(new Set(p.filter((x) => (x.role !== 'staff' && x.role !== 'guest') || isExecutiveDirector(x)).map((x) => x.id)))
       })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)))
@@ -737,7 +880,10 @@ function OpenCycleForm({ onCancel, onOpened }: { onCancel: () => void; onOpened:
         <div className="mt-6 grid gap-6 lg:grid-cols-2">
           <div>
             <p className={LABEL}>Reviewers ({reviewers.size})</p>
-            <p className="mt-0.5 text-xs text-gray-400">They countersign and can read every disclosure in this cycle.</p>
+            <p className="mt-0.5 text-xs text-gray-400">
+              They countersign and can read every disclosure in this cycle. Pre-selected: the Board Chair, the Executive
+              Director and the chair of the Nominating &amp; Governance committee.
+            </p>
             <div className="mt-2 max-h-72 space-y-1 overflow-y-auto">
               {people.map((p) => (
                 <label key={p.id} className="flex items-center gap-2 text-sm text-gray-700">
